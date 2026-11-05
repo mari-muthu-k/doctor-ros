@@ -1,0 +1,107 @@
+# Fixed project name: keeps this fleet's network, containers and image separate
+# from the other fleets in examples/, whatever folder compose is run from.
+name: my_hospital_fleet
+
+networks:
+  hospital_fleet_net:
+    driver: bridge
+
+# Common settings for every container built from ./Dockerfile
+x-fleet-image: &fleet-image
+  build:
+    context: .
+  image: my_hospital_fleet:noetic
+  networks:
+    - hospital_fleet_net
+  volumes:
+    # Live-mount the package so edits apply without rebuilding the image
+    - ./src/my_hospital_fleet:/root/catkin_ws/src/my_hospital_fleet
+
+services:
+  # ------------------------------------------------------------------
+  # 1. Central Master Node
+  # ------------------------------------------------------------------
+  ros-master:
+    image: ros:noetic-ros-core
+    container_name: hospital_ros_master
+    networks:
+      - hospital_fleet_net
+    environment:
+      - "ROS_MASTER_URI=http://ros-master:11311"
+      - "ROS_HOSTNAME=ros-master"
+    command: roscore
+    # depends_on only waits for the container to start, not for roscore to accept
+    # connections; this lets the other services wait until the master is reachable.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'source /opt/ros/noetic/setup.bash && rosparam get /run_id'"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # ------------------------------------------------------------------
+  # 2. Centralized Gazebo Simulator (Hospital Environment)
+  # ------------------------------------------------------------------
+  gazebo-hospital-sim:
+    <<: *fleet-image
+    container_name: gazebo_hospital_sim
+    depends_on:
+      ros-master:
+        condition: service_healthy
+    environment:
+      - "ROS_MASTER_URI=http://ros-master:11311"
+      - "ROS_HOSTNAME=gazebo-hospital-sim"
+      - "DISPLAY=${DISPLAY:-:0}"
+      - "QT_X11_NO_MITSHM=1"
+      - "GUI=${GUI:-true}"
+    volumes:
+      - ./src/my_hospital_fleet:/root/catkin_ws/src/my_hospital_fleet
+      - ${X11_SOCKET_DIR:-/tmp/.X11-unix}:/tmp/.X11-unix:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: >
+      bash -c "source /root/catkin_ws/devel/setup.bash &&
+               roslaunch my_hospital_fleet spawn_hospital_fleet.launch gui:=$${GUI}"
+    # The robots need the simulator publishing /clock, odom and scans first
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'source /opt/ros/noetic/setup.bash && rostopic list | grep -q /robot_2/scan'"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s
+
+  # ------------------------------------------------------------------
+  # 3. Medical Robot 1 - Delivery / Patient Navigation
+  # ------------------------------------------------------------------
+  robot-1-nav:
+    <<: *fleet-image
+    container_name: robot_1_hospital_nav
+    depends_on:
+      gazebo-hospital-sim:
+        condition: service_healthy
+    environment:
+      - "ROS_MASTER_URI=http://ros-master:11311"
+      - "ROS_HOSTNAME=robot-1-nav"
+    command: >
+      bash -c "source /root/catkin_ws/devel/setup.bash &&
+               roslaunch my_hospital_fleet move_base_hospital.launch robot_name:=robot_1 initial_x:=-1.0 initial_y:=2.0"
+
+  # ------------------------------------------------------------------
+  # 4. Medical Robot 2 - Disinfection / Linen Logistics
+  # ------------------------------------------------------------------
+  robot-2-nav:
+    <<: *fleet-image
+    container_name: robot_2_hospital_nav
+    depends_on:
+      gazebo-hospital-sim:
+        condition: service_healthy
+    environment:
+      - "ROS_MASTER_URI=http://ros-master:11311"
+      - "ROS_HOSTNAME=robot-2-nav"
+    command: >
+      bash -c "source /root/catkin_ws/devel/setup.bash &&
+               roslaunch my_hospital_fleet move_base_hospital.launch robot_name:=robot_2 initial_x:=1.0 initial_y:=2.0"

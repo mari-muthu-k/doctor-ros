@@ -1,0 +1,50 @@
+<launch>
+  <arg name="robot_name"/>
+  <arg name="initial_x"/>
+  <arg name="initial_y"/>
+  <!-- "fake": Gazebo ground truth (the diff-drive plugin publishes world-frame odometry,
+               so map -> odom is identity). Use this while maps/hospital.pgm is the empty placeholder.
+       "amcl": real localization; switch to it once you have a real hospital map. -->
+  <arg name="localization" default="fake"/>
+
+  <!-- Simulation clock comes from Gazebo -->
+  <param name="/use_sim_time" value="true"/>
+
+  <group ns="$(arg robot_name)">
+    <!-- Frames are namespaced explicitly (robot_1/odom, robot_1/base_footprint, ...);
+         tf_prefix is ignored by Noetic's tf2-based nodes, so it is not used. -->
+
+    <!-- Localize this specific robot relative to the global hospital occupancy map -->
+    <node if="$(eval localization == 'fake')" pkg="tf2_ros" type="static_transform_publisher"
+          name="map_to_odom" args="0 0 0 0 0 0 map $(arg robot_name)/odom" />
+
+    <node if="$(eval localization == 'amcl')" pkg="amcl" type="amcl" name="amcl">
+      <remap from="map" to="/map"/>
+      <remap from="static_map" to="/static_map"/>
+      <param name="odom_model_type" value="diff"/>
+      <param name="odom_frame_id" value="$(arg robot_name)/odom"/>
+      <param name="base_frame_id" value="$(arg robot_name)/base_footprint"/>
+      <param name="global_frame_id" value="map"/> <!-- Shared hospital map -->
+      <param name="initial_pose_x" value="$(arg initial_x)"/>
+      <param name="initial_pose_y" value="$(arg initial_y)"/>
+      <param name="laser_max_range" value="10.0"/>
+      <!-- Post-date map->odom so move_base doesn't hit TF extrapolation errors -->
+      <param name="transform_tolerance" value="0.5"/>
+    </node>
+
+    <!-- Navigation Stack (move_base) -->
+    <node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+      <param name="base_local_planner" value="dwa_local_planner/DWAPlannerROS"/>
+      <rosparam file="$(find my_hospital_fleet)/config/costmap_common_params.yaml" command="load" ns="global_costmap" />
+      <rosparam file="$(find my_hospital_fleet)/config/costmap_common_params.yaml" command="load" ns="local_costmap" />
+      <rosparam file="$(find my_hospital_fleet)/config/local_costmap_params.yaml" command="load" />
+      <rosparam file="$(find my_hospital_fleet)/config/global_costmap_params.yaml" command="load" />
+      <rosparam file="$(find my_hospital_fleet)/config/base_local_planner_params.yaml" command="load" />
+
+      <!-- Per-robot frame names (the YAML files are shared by all robots) -->
+      <param name="global_costmap/robot_base_frame" value="$(arg robot_name)/base_footprint"/>
+      <param name="local_costmap/robot_base_frame" value="$(arg robot_name)/base_footprint"/>
+      <param name="local_costmap/global_frame" value="$(arg robot_name)/odom"/>
+    </node>
+  </group>
+</launch>
