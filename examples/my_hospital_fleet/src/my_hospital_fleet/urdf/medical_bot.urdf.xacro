@@ -1,0 +1,139 @@
+<?xml version="1.0"?>
+<!-- Simple differential-drive medical robot with a 2D lidar.
+     All link/frame names are prefixed with the robot name (e.g. robot_1/base_link)
+     so several robots can share one TF tree. -->
+<robot name="medical_bot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="prefix" default="robot"/>
+  <xacro:property name="p" value="$(arg prefix)"/>
+
+  <xacro:property name="base_radius" value="0.25"/>
+  <xacro:property name="base_height" value="0.30"/>
+  <xacro:property name="wheel_radius" value="0.06"/>
+  <xacro:property name="wheel_width" value="0.04"/>
+  <xacro:property name="wheel_sep" value="0.42"/>
+
+  <xacro:macro name="cyl_inertia" params="m r h">
+    <inertia ixx="${m*(3*r*r+h*h)/12}" ixy="0" ixz="0"
+             iyy="${m*(3*r*r+h*h)/12}" iyz="0" izz="${m*r*r/2}"/>
+  </xacro:macro>
+
+  <link name="${p}/base_footprint"/>
+
+  <link name="${p}/base_link">
+    <visual>
+      <origin xyz="0 0 ${base_height/2}"/>
+      <geometry><cylinder radius="${base_radius}" length="${base_height}"/></geometry>
+      <material name="white"><color rgba="0.95 0.95 0.95 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${base_height/2}"/>
+      <geometry><cylinder radius="${base_radius}" length="${base_height}"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 ${base_height/2}"/>
+      <mass value="10.0"/>
+      <xacro:cyl_inertia m="10.0" r="${base_radius}" h="${base_height}"/>
+    </inertial>
+  </link>
+
+  <joint name="${p}/base_joint" type="fixed">
+    <parent link="${p}/base_footprint"/>
+    <child link="${p}/base_link"/>
+    <origin xyz="0 0 ${wheel_radius - 0.02}"/>
+  </joint>
+
+  <xacro:macro name="wheel" params="side y">
+    <link name="${p}/wheel_${side}">
+      <visual>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+        <material name="black"><color rgba="0.1 0.1 0.1 1"/></material>
+      </visual>
+      <collision>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+      </collision>
+      <inertial>
+        <mass value="0.5"/>
+        <xacro:cyl_inertia m="0.5" r="${wheel_radius}" h="${wheel_width}"/>
+      </inertial>
+    </link>
+    <joint name="${p}/wheel_${side}_joint" type="continuous">
+      <parent link="${p}/base_link"/>
+      <child link="${p}/wheel_${side}"/>
+      <origin xyz="0 ${y} 0.02"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+    <gazebo reference="${p}/wheel_${side}">
+      <mu1>1.0</mu1><mu2>1.0</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:wheel side="left"  y="${wheel_sep/2}"/>
+  <xacro:wheel side="right" y="${-wheel_sep/2}"/>
+
+  <!-- Frictionless casters front and back -->
+  <xacro:macro name="caster" params="name x">
+    <link name="${p}/${name}">
+      <collision><geometry><sphere radius="0.02"/></geometry></collision>
+      <inertial><mass value="0.1"/>
+        <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/></inertial>
+    </link>
+    <joint name="${p}/${name}_joint" type="fixed">
+      <parent link="${p}/base_link"/>
+      <child link="${p}/${name}"/>
+      <origin xyz="${x} 0 0"/>
+    </joint>
+    <gazebo reference="${p}/${name}"><mu1>0.0</mu1><mu2>0.0</mu2></gazebo>
+  </xacro:macro>
+  <xacro:caster name="caster_front" x="0.18"/>
+  <xacro:caster name="caster_back"  x="-0.18"/>
+
+  <!-- 2D lidar -->
+  <link name="${p}/base_scan">
+    <visual><geometry><cylinder radius="0.04" length="0.05"/></geometry></visual>
+    <inertial><mass value="0.1"/>
+      <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/></inertial>
+  </link>
+  <joint name="${p}/scan_joint" type="fixed">
+    <parent link="${p}/base_link"/>
+    <child link="${p}/base_scan"/>
+    <origin xyz="0 0 ${base_height + 0.03}"/>
+  </joint>
+
+  <gazebo reference="${p}/base_scan">
+    <sensor type="ray" name="lidar">
+      <update_rate>10</update_rate>
+      <ray>
+        <scan><horizontal>
+          <samples>360</samples><resolution>1</resolution>
+          <min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
+        </horizontal></scan>
+        <range><min>0.12</min><max>10.0</max><resolution>0.01</resolution></range>
+      </ray>
+      <plugin name="lidar_plugin" filename="libgazebo_ros_laser.so">
+        <topicName>scan</topicName>
+        <frameName>${p}/base_scan</frameName>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <gazebo>
+    <plugin name="diff_drive" filename="libgazebo_ros_diff_drive.so">
+      <updateRate>30</updateRate>
+      <leftJoint>${p}/wheel_left_joint</leftJoint>
+      <rightJoint>${p}/wheel_right_joint</rightJoint>
+      <wheelSeparation>${wheel_sep}</wheelSeparation>
+      <wheelDiameter>${2*wheel_radius}</wheelDiameter>
+      <wheelTorque>20</wheelTorque>
+      <commandTopic>cmd_vel</commandTopic>
+      <odometryTopic>odom</odometryTopic>
+      <odometryFrame>${p}/odom</odometryFrame>
+      <robotBaseFrame>${p}/base_footprint</robotBaseFrame>
+      <odometrySource>world</odometrySource>
+      <publishOdomTF>true</publishOdomTF>
+      <publishWheelTF>false</publishWheelTF>
+      <publishWheelJointState>true</publishWheelJointState>
+    </plugin>
+  </gazebo>
+</robot>

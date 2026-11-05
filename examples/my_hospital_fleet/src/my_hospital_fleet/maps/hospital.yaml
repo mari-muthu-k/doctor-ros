@@ -1,0 +1,9 @@
+# PLACEHOLDER MAP: 80 m x 80 m of free space centred on the world origin.
+# The AWS hospital world ships without an occupancy map. Replace hospital.pgm with a
+# real one (e.g. drive a robot with gmapping and run `rosrun map_server map_saver -f hospital`).
+image: hospital.pgm
+resolution: 0.1
+origin: [-40.0, -40.0, 0.0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
