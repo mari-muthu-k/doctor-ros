@@ -8,7 +8,7 @@ inclusion: manual
 
 ## Core features
 
-- F0 Setup: validate repo, create `ros2-jazzy` branch, never touch existing branches
+- F0 Setup: validate repo, create the migration branch (default `ros2-jazzy`; if that name already exists and Doctor ROS didn't create it, ask the user for another name), never touch existing branches
 - F1 Analyze: ROS 1 code, launch, params, QoS, fleet interface; detect fleet config files
 - F2 Migrate: rule-based conversion with rule IDs
 - F3 Build: colcon in a Jazzy container, auto-fix up to 3 attempts
@@ -43,7 +43,7 @@ Spec 1 = F0–F3, F10 · Spec 2 = F4 · Spec 3 = F5 · Spec 4 = F6–F8, F11 · 
 
 ## Fixed decisions
 
-One Python core, exposed as a local MCP server (via uvx) and a CLI · tools: analyze, migrate, build, verify, fleet_config, deploy · Jazzy only · reports in `migration/` · plain names · the Power runs on Windows, macOS or Linux · robots run on their own platforms; migrated code targets ROS 2 Jazzy.
+One Python core; the local MCP server (via uvx) and the CLI are thin wrappers over the same services · containers via Docker or Podman · tools: analyze, migrate, build, verify, fleet_config, deploy · Jazzy only · reports in `migration/` · plain names · the Power runs on Windows, macOS or Linux · robots run on their own platforms; migrated code targets ROS 2 Jazzy.
 
 ## Rules
 
