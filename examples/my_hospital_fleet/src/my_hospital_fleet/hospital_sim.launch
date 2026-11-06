@@ -1,0 +1,16 @@
+<!-- Simulator side of the fleet: the hospital world + the shared hospital map.
+     Robots are spawned by their own containers (robot.launch), so adding a robot
+     never requires touching this file. -->
+<launch>
+  <arg name="gui" default="true"/>
+
+  <include file="$(find aws_robomaker_hospital_world)/launch/hospital.launch">
+    <arg name="gui" value="$(arg gui)"/>
+  </include>
+
+  <!-- Shared hospital occupancy map on /map (used by every robot's localization + global costmap).
+       Generated from the world by build_map.launch. -->
+  <node pkg="map_server" type="map_server" name="map_server" args="$(find my_hospital_fleet)/maps/hospital.yaml">
+    <param name="frame_id" value="map"/>
+  </node>
+</launch>
