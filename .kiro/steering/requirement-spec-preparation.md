@@ -19,7 +19,10 @@ inclusion: manual
 - F8 Fleet demo: simulated Open-RMF fleet, robots switch one at a time
 - F9 AWS deploy (optional, stretch): only fleet management goes to AWS; robots stay on site. `deploy` with `target: aws` generates AWS CDK (Python) for Open-RMF core, API server, dashboard and a Zenoh router (relays ROS 2 messages between site and cloud). On site, one Zenoh bridge on a gateway machine translates the robots' local DDS traffic and connects out to the router over TLS; robots don't change and no inbound ports open at the site
 
-Spec 1 = F0–F3 · Spec 2 = F4 · Spec 3 = F5 · Spec 4 = F6–F8 · Spec 5 = F9
+- F10 CLI: the same core as the MCP tools, as `doctor-ros analyze | migrate | build | verify | fleet-config | deploy`. It runs only the mechanical steps and checks: full analyze, build, verify and deploy; partial migrate (rules plus TODO markers); fleet-config only from a complete `fleet-profile.yaml`. Resolving TODOs, fixing errors, self-repair and reading free-form fleet docs need Kiro. No LLM calls in the CLI. Main uses: `verify` in CI, `analyze` for scoping. README states: "The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro."
+- F11 Report: one self-contained `migration/report.html` with analysis, changes, verification, fleet assumptions and rollout plan; regenerated after each stage
+
+Spec 1 = F0–F3, F10 · Spec 2 = F4 · Spec 3 = F5 · Spec 4 = F6–F8, F11 · Spec 5 = F9
 
 ## Fleet config areas (F5)
 
@@ -40,7 +43,7 @@ Spec 1 = F0–F3 · Spec 2 = F4 · Spec 3 = F5 · Spec 4 = F6–F8 · Spec 5 = F
 
 ## Fixed decisions
 
-Local MCP via uvx · tools: analyze, migrate, build, verify, fleet_config, deploy · Jazzy only · reports in `migration/` · plain names · the Power runs on Windows, macOS or Linux · robots run on their own platforms; migrated code targets ROS 2 Jazzy.
+One Python core, exposed as a local MCP server (via uvx) and a CLI · tools: analyze, migrate, build, verify, fleet_config, deploy · Jazzy only · reports in `migration/` · plain names · the Power runs on Windows, macOS or Linux · robots run on their own platforms; migrated code targets ROS 2 Jazzy.
 
 ## Rules
 
