@@ -17,9 +17,28 @@ x-fleet-image: &fleet-image
     # Live-mount the package so edits apply without rebuilding the image
     - ./src/my_hospital_fleet:/root/catkin_ws/src/my_hospital_fleet
 
+# One container per robot: it spawns the robot into Gazebo, runs its navigation stack
+# and its autonomous mission (config/missions/<ROBOT_NAME>.yaml).
+# A robot is defined entirely by the ROBOT_* variables of its service.
+x-service-robot: &service-robot
+  <<: *fleet-image
+  depends_on:
+    gazebo-hospital-sim:
+      condition: service_healthy
+  restart: on-failure
+  command:
+    - bash
+    - -c
+    - >-
+      source /root/catkin_ws/devel/setup.bash &&
+      roslaunch my_hospital_fleet robot.launch
+      name:=$$ROBOT_NAME x:=$$ROBOT_X y:=$$ROBOT_Y yaw:=$$ROBOT_YAW
+      length:=$$ROBOT_LENGTH width:=$$ROBOT_WIDTH color:="$$ROBOT_COLOR" cargo:=$$ROBOT_CARGO
+      localization:=$${LOCALIZATION:-amcl}
+
 services:
   # ------------------------------------------------------------------
-  # 1. Central Master Node
+  # Central Master Node
   # ------------------------------------------------------------------
   ros-master:
     image: ros:noetic-ros-core
@@ -39,7 +58,7 @@ services:
       retries: 20
 
   # ------------------------------------------------------------------
-  # 2. Centralized Gazebo Simulator (Hospital Environment)
+  # Centralized Gazebo Simulator (Hospital Environment) + shared map
   # ------------------------------------------------------------------
   gazebo-hospital-sim:
     <<: *fleet-image
@@ -65,43 +84,71 @@ services:
               capabilities: [gpu]
     command: >
       bash -c "source /root/catkin_ws/devel/setup.bash &&
-               roslaunch my_hospital_fleet spawn_hospital_fleet.launch gui:=$${GUI}"
-    # The robots need the simulator publishing /clock, odom and scans first
+               roslaunch my_hospital_fleet hospital_sim.launch gui:=$${GUI}"
+    # Robots may spawn once Gazebo's spawn service and the map are up
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'source /opt/ros/noetic/setup.bash && rostopic list | grep -q /robot_2/scan'"]
+      test: ["CMD-SHELL", "bash -c 'source /opt/ros/noetic/setup.bash && rosservice list | grep -q /gazebo/spawn_urdf_model && rostopic list | grep -qx /map'"]
       interval: 5s
       timeout: 10s
       retries: 60
       start_period: 20s
 
   # ------------------------------------------------------------------
-  # 3. Medical Robot 1 - Delivery / Patient Navigation
+  # Robot 1 - Linen and Laundry Logistics
+  #   Laundry -> ward clean-rooms (clean linen), wards -> decontamination (soiled linen)
   # ------------------------------------------------------------------
-  robot-1-nav:
-    <<: *fleet-image
-    container_name: robot_1_hospital_nav
-    depends_on:
-      gazebo-hospital-sim:
-        condition: service_healthy
+  linen-bot:
+    <<: *service-robot
+    container_name: hospital_linen_bot
     environment:
       - "ROS_MASTER_URI=http://ros-master:11311"
-      - "ROS_HOSTNAME=robot-1-nav"
-    command: >
-      bash -c "source /root/catkin_ws/devel/setup.bash &&
-               roslaunch my_hospital_fleet move_base_hospital.launch robot_name:=robot_1 initial_x:=-1.0 initial_y:=2.0"
+      - "ROS_HOSTNAME=linen-bot"
+      - "ROBOT_NAME=linen_bot"
+      - "ROBOT_X=8.85"          # home: central laundry
+      - "ROBOT_Y=14.30"
+      - "ROBOT_YAW=3.1416"
+      - "ROBOT_LENGTH=0.70"     # long cart carrying two linen bins
+      - "ROBOT_WIDTH=0.50"
+      - "ROBOT_COLOR=Blue"      # Gazebo colour name (see urdf/medical_bot.urdf.xacro)
+      - "ROBOT_CARGO=linen"
+      - "LOCALIZATION"
 
   # ------------------------------------------------------------------
-  # 4. Medical Robot 2 - Disinfection / Linen Logistics
+  # Robot 2 - Meal Tray Delivery and Return
+  #   Kitchen -> wards (hot meals), wards -> kitchen (empty trays)
   # ------------------------------------------------------------------
-  robot-2-nav:
-    <<: *fleet-image
-    container_name: robot_2_hospital_nav
-    depends_on:
-      gazebo-hospital-sim:
-        condition: service_healthy
+  meal-bot:
+    <<: *service-robot
+    container_name: hospital_meal_bot
     environment:
       - "ROS_MASTER_URI=http://ros-master:11311"
-      - "ROS_HOSTNAME=robot-2-nav"
-    command: >
-      bash -c "source /root/catkin_ws/devel/setup.bash &&
-               roslaunch my_hospital_fleet move_base_hospital.launch robot_name:=robot_2 initial_x:=1.0 initial_y:=2.0"
+      - "ROS_HOSTNAME=meal-bot"
+      - "ROBOT_NAME=meal_bot"
+      - "ROBOT_X=-8.35"         # home: kitchen
+      - "ROBOT_Y=-28.50"
+      - "ROBOT_YAW=0.0"
+      - "ROBOT_LENGTH=0.60"     # tall temperature-controlled tray cabinet
+      - "ROBOT_WIDTH=0.48"
+      - "ROBOT_COLOR=Orange"
+      - "ROBOT_CARGO=meal"
+      - "LOCALIZATION"
+
+  # ------------------------------------------------------------------
+  # Robot 3 - Hazardous Bio-Waste Disposal
+  #   Utility room / surgical suite / oncology -> incineration dock
+  # ------------------------------------------------------------------
+  waste-bot:
+    <<: *service-robot
+    container_name: hospital_waste_bot
+    environment:
+      - "ROS_MASTER_URI=http://ros-master:11311"
+      - "ROS_HOSTNAME=waste-bot"
+      - "ROBOT_NAME=waste_bot"
+      - "ROBOT_X=-8.70"         # home: waste disposal / incineration dock
+      - "ROBOT_Y=14.50"
+      - "ROBOT_YAW=0.0"
+      - "ROBOT_LENGTH=0.55"     # compact cart with a sealed biohazard bin
+      - "ROBOT_WIDTH=0.44"
+      - "ROBOT_COLOR=Red"
+      - "ROBOT_CARGO=waste"
+      - "LOCALIZATION"
