@@ -1,0 +1,34 @@
+# Hazardous Bio-Waste Disposal
+# Collects regulated medical waste, sharps containers and chemotherapy waste from the
+# utility rooms and clinical areas, then takes it to the waste disposal / incineration dock.
+mission: Hazardous Bio-Waste Disposal
+loop: true
+start_delay: 10
+cycle_pause: 20
+goal_timeout: 300
+retries: 2
+restock_after: 90    # new waste accumulates
+
+# Railed deck: two small bins in front, one at the back
+slots:
+  - [ 0.13,  0.11, 0.32]
+  - [ 0.13, -0.11, 0.32]
+  - [-0.13,  0.0,  0.32]
+
+stations:
+  waste_dock:      {x: -8.70, y:  14.50, yaw:   0, label: "Waste disposal / incineration dock",
+                    consumes: {medical_waste: 30, sharps: 30, chemo_waste: 30}}   # incinerated
+  soiled_utility:  {x:  1.55, y: -11.35, yaw:   0, label: "Soiled utility room",
+                    supplies: {medical_waste: 1}}
+  surgical_suite:  {x: -0.95, y: -16.90, yaw: -90, label: "Surgical suite (sharps)",
+                    supplies: {sharps: 1}}
+  oncology_bay:    {x:  8.50, y: -19.50, yaw:   0, label: "Oncology infusion bay (chemo waste)",
+                    supplies: {chemo_waste: 1}}
+
+route:
+  # starts at the dock (spawn pose)
+  - {station: soiled_utility, task: "Collect regulated medical waste (red bags)", pickup: {medical_waste: 1}, dwell: 5}
+  - {station: surgical_suite, task: "Collect sealed sharps containers",           pickup: {sharps: 1},        dwell: 5}
+  - {station: oncology_bay,   task: "Collect chemotherapy waste",                 pickup: {chemo_waste: 1},   dwell: 5}
+  - {station: waste_dock,     task: "Unload hazardous waste for incineration",
+     dropoff: {medical_waste: 1, sharps: 1, chemo_waste: 1}, dwell: 6}

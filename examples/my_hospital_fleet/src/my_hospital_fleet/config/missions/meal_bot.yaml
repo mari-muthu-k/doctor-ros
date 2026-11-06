@@ -1,0 +1,49 @@
+# Meal Tray Delivery and Return
+# Takes covered hot meal tray stacks from the kitchen to the inpatient wards, waits out the
+# meal service, then collects the used trays and returns them to the kitchen dish-wash.
+# (The AWS hospital world has a single floor, so the south kitchen stands in for the
+#  basement kitchen and the wards for the inpatient floors.)
+mission: Meal Tray Delivery and Return
+loop: true
+start_delay: 5
+cycle_pause: 30
+goal_timeout: 300
+retries: 2
+restock_after: 60
+
+# Two-shelf tray rack: 2 stacks on the deck, 2 on the upper shelf
+slots:
+  - [ 0.14, 0.0, 0.32]
+  - [-0.14, 0.0, 0.32]
+  - [ 0.14, 0.0, 0.56]
+  - [-0.14, 0.0, 0.56]
+
+stations:
+  kitchen:          {x: -8.35, y: -28.50, yaw:   0, label: "Kitchen (tray line)",
+                     supplies: {meal_trays: 4}, consumes: {used_trays: 30}}   # dish-wash
+  # Patients eat: hot trays left on a ward become used trays after the meal
+  ward_west_south:  {x: -8.50, y: -17.00, yaw: 180, label: "West ward south",
+                     transforms: {meal_trays: [used_trays, 45]}}
+  ward_west_north:  {x: -9.10, y:   0.00, yaw: 180, label: "West ward north",
+                     transforms: {meal_trays: [used_trays, 45]}}
+  ward_east_north:  {x:  8.35, y:  -6.50, yaw:   0, label: "East ward north",
+                     transforms: {meal_trays: [used_trays, 45]}}
+  ward_east_south:  {x:  8.50, y: -17.50, yaw:   0, label: "East ward south",
+                     transforms: {meal_trays: [used_trays, 45]}}
+  nurses_station:   {x:  0.00, y:   2.75, yaw: -90, label: "Nurses' station (meal service hold)"}
+
+route:
+  # --- delivery round: hot trays out ---
+  - {station: kitchen,         task: "Load the rack with hot meal tray stacks", pickup:  {meal_trays: 4}, dwell: 10}
+  - {station: ward_west_south, task: "Deliver meal trays",                     dropoff: {meal_trays: 1}, dwell: 4}
+  - {station: ward_west_north, task: "Deliver meal trays",                     dropoff: {meal_trays: 1}, dwell: 4}
+  - {station: ward_east_north, task: "Deliver meal trays",                     dropoff: {meal_trays: 1}, dwell: 4}
+  - {station: ward_east_south, task: "Deliver meal trays",                     dropoff: {meal_trays: 1}, dwell: 4}
+  # --- patients eat ---
+  - {station: nurses_station,  task: "Hold during meal service",               dwell: 30}
+  # --- collection round: used trays back (waits if a ward has not finished eating) ---
+  - {station: ward_east_south, task: "Collect used trays", pickup: {used_trays: 1}, dwell: 4, max_wait: 90}
+  - {station: ward_east_north, task: "Collect used trays", pickup: {used_trays: 1}, dwell: 4, max_wait: 90}
+  - {station: ward_west_north, task: "Collect used trays", pickup: {used_trays: 1}, dwell: 4, max_wait: 90}
+  - {station: ward_west_south, task: "Collect used trays", pickup: {used_trays: 1}, dwell: 4, max_wait: 90}
+  - {station: kitchen,         task: "Unload used trays at the dish-wash",     dropoff: {used_trays: 4}, dwell: 6}

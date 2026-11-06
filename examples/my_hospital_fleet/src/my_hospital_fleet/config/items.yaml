@@ -1,0 +1,13 @@
+# Physical items the robots move around the hospital (spawned in Gazebo by mission_runner.py).
+# Items are visual-only (no collision): they never block navigation or show up in a lidar.
+#
+#   size:   x y z in metres (z = height; the item's origin is its bottom centre)
+#   color:  Gazebo material name of the container
+#   accent: Gazebo material name of the lid / cover
+clean_linen:   {label: "clean linen bin",        size: [0.28, 0.40, 0.30], color: White,   accent: SkyBlue}
+soiled_linen:  {label: "soiled linen bin",       size: [0.28, 0.40, 0.30], color: Blue,    accent: Yellow}
+meal_trays:    {label: "hot meal tray stack",    size: [0.26, 0.40, 0.12], color: White,   accent: Orange}
+used_trays:    {label: "used tray stack",        size: [0.26, 0.40, 0.12], color: Grey,    accent: DarkGrey}
+medical_waste: {label: "regulated waste bin",    size: [0.20, 0.20, 0.28], color: Red,     accent: Black}
+sharps:        {label: "sharps container",       size: [0.16, 0.16, 0.22], color: Yellow,  accent: Red}
+chemo_waste:   {label: "chemotherapy waste bin", size: [0.20, 0.20, 0.28], color: Purple,  accent: Yellow}
