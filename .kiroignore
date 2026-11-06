@@ -1,0 +1,6 @@
+examples/
+.env
+.env.*
+tests/
+dist/
+*.log
