@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<!-- Static, collision-free 360 deg lidar used only by scripts/build_map.py.
+     The 0.2 m height matches the lidar on medical_bot.urdf.xacro. -->
+<sdf version="1.6">
+  <model name="map_probe">
+    <static>true</static>
+    <link name="probe">
+      <pose>0 0 0.2 0 0 0</pose>
+      <sensor type="ray" name="probe_lidar">
+        <update_rate>20</update_rate>
+        <ray>
+          <scan><horizontal>
+            <samples>720</samples><resolution>1</resolution>
+            <min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
+          </horizontal></scan>
+          <range><min>0.05</min><max>12.0</max><resolution>0.01</resolution></range>
+        </ray>
+        <plugin name="probe_plugin" filename="libgazebo_ros_laser.so">
+          <robotNamespace>map_probe</robotNamespace>
+          <topicName>scan</topicName>
+          <frameName>map_probe</frameName>
+        </plugin>
+      </sensor>
+    </link>
+  </model>
+</sdf>
