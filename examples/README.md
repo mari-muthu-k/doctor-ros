@@ -5,7 +5,7 @@ robots and catkin package. Fleets share nothing, so you can run one, or several 
 
 | Fleet | Folder | What it is |
 |---|---|---|
-| Hospital fleet | [my_hospital_fleet/](my_hospital_fleet/) | 2 medical robots navigating the AWS RoboMaker hospital world (Gazebo + move_base) |
+| Hospital fleet | [my_hospital_fleet/](my_hospital_fleet/) | 3 autonomous service robots (linen logistics, meal trays, bio-waste disposal) in the AWS RoboMaker hospital world (Gazebo + move_base) |
 
 ## Running a fleet
 
