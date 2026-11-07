@@ -1,0 +1,21 @@
+   [build-system]
+   requires = ["hatchling"]
+   build-backend = "hatchling.build"
+
+   [project]
+   name = "doctor-ros-mcp"
+   version = "0.0.2"
+   description = "Kiro Power MCP server that migrates ROS 1 robot fleets to ROS 2 Jazzy and Open-RMF"
+   readme = "README.md"
+   license = "Apache-2.0"
+   requires-python = ">=3.10"
+   classifiers = ["Development Status :: 1 - Planning"]
+
+   [project.urls]
+   Repository = "https://github.com/mari-muthu-k/doctor-ros"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/doctor_ros"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
