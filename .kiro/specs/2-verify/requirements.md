@@ -18,7 +18,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 1: Record ROS 1 baselines
 
-**User story:** As a migration operator, I want to record the baseline commit's ROS 1 behavior before migration so that verification has an authoritative baseline for each robot.
+**User Story:** As a migration operator, I want to record the baseline commit's ROS 1 behavior before migration so that verification has an authoritative baseline for each robot.
 
 #### Acceptance criteria
 
@@ -31,7 +31,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 2: Replay baseline behavior
 
-**User story:** As a migration operator, I want to replay recorded inputs against only the migrated nodes so that I can detect behavioral differences introduced by ROS 2 migration.
+**User Story:** As a migration operator, I want to replay recorded inputs against only the migrated nodes so that I can detect behavioral differences introduced by ROS 2 migration.
 
 #### Acceptance criteria
 
@@ -44,7 +44,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 3: Compare ROS 1 and ROS 2 graphs
 
-**User story:** As a migration operator, I want to compare the recorded ROS 1 graph with the running ROS 2 graph so that missing migration interfaces are visible before rollout.
+**User Story:** As a migration operator, I want to compare the recorded ROS 1 graph with the running ROS 2 graph so that missing migration interfaces are visible before rollout.
 
 #### Acceptance criteria
 
@@ -57,7 +57,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 4: Check QoS compatibility
 
-**User story:** As a migration operator, I want every migrated publisher and subscriber pair checked for QoS compatibility so that DDS settings do not silently break the fleet interface.
+**User Story:** As a migration operator, I want every migrated publisher and subscriber pair checked for QoS compatibility so that DDS settings do not silently break the fleet interface.
 
 #### Acceptance criteria
 
@@ -70,7 +70,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 5: Run the simulated navigation scenario
 
-**User story:** As a migration operator, I want to run the migrated application in a repeatable simulator scenario so that navigation behavior is checked beyond topic-level replay.
+**User Story:** As a migration operator, I want to run the migrated application in a repeatable simulator scenario so that navigation behavior is checked beyond topic-level replay.
 
 #### Acceptance criteria
 
@@ -83,7 +83,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 6: Produce verification verdicts and artifacts
 
-**User story:** As a migration operator, I want consistent verdicts and durable evidence so that I can decide whether a robot is ready for the next migration stage.
+**User Story:** As a migration operator, I want consistent verdicts and durable evidence so that I can decide whether a robot is ready for the next migration stage.
 
 #### Acceptance criteria
 
@@ -96,7 +96,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 7: Support structured repair attempts and fault-injection tests
 
-**User story:** As a migration workflow, I want machine-readable failure details and bounded reruns so that a later self-repair hook can fix and reverify a robot without unbounded execution.
+**User Story:** As a migration workflow, I want machine-readable failure details and bounded reruns so that a later self-repair hook can fix and reverify a robot without unbounded execution.
 
 #### Acceptance criteria
 
@@ -109,7 +109,7 @@ The verification feature SHALL NOT include fleet configuration, deployment, pack
 
 ### Requirement 8: Expose one verification capability through CLI and MCP
 
-**User story:** As an operator or automation client, I want the CLI and MCP server to run the same verification checks so that CI and Kiro use consistent fleet-migration results.
+**User Story:** As an operator or automation client, I want the CLI and MCP server to run the same verification checks so that CI and Kiro use consistent fleet-migration results.
 
 #### Acceptance criteria
 
