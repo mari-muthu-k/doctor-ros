@@ -6,11 +6,14 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
 
 ## Tasks
 
-- [ ] 1.1 Establish the shared Python foundation and its unit/property tests.
-  - Create the `doctor_ros/` package, `pyproject.toml`, domain models, result types, structured diagnostics, request/result models, port protocols, normalized repository-relative path handling, and the `ArtifactPolicy` boundary.
+- [ ] 1.1 Establish the shared Python foundation, package metadata, and its required tests if it's not created already.
+  - Create `pyproject.toml` from the start with the standard Hatchling build backend, distribution name `doctor-ros-mcp`, import package `doctor_ros`, Python `>=3.10`, Apache-2.0 license, repository `README.md` as the long description, project URLs, and one authoritative version location in `src/doctor_ros/__about__.py`.
+  - Configure package data so bundled Dockerfiles under `doctor_ros/data/` are included in both wheel and sdist distributions, and define exactly two console scripts: `doctor-ros-mcp` for the MCP server and `doctor-ros` for the CLI.
+  - Create the `doctor_ros/` package, domain models, result types, structured diagnostics, request/result models, port protocols, normalized repository-relative path handling, and the `ArtifactPolicy` boundary.
   - Implement models and protocols for repository snapshots, stage context, Fleet Interface records, migration changes and TODO markers, build configuration and requests, diagnostics, service outcomes, and scope status.
   - Keep domain models free of process, filesystem, Git, container, CLI, and MCP side effects.
   - Write focused unit and property tests for model validation, serialization boundaries, result mapping, path containment, allowed and rejected artifact paths, and side-effect-free domain behavior.
+  - Add required packaging tests for project metadata, authoritative version consistency, wheel and sdist package-data inclusion, and the exact two console entry points.
   - _Requirements: 1.1, 2.1–2.4, 3.1–3.5, 4.1–4.6, 5.1–5.6, 6.1–6.6_
 
 - [ ] 2.1 Create ROS 1 Noetic fixtures and fixture validation tests.
@@ -76,13 +79,14 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
   - Add migration-service property, fixture, temporary-Git, artifact-policy, and commit integration tests covering Properties 10–15, deterministic allow-listed rules, idempotence, launch preservation, in-place paths, safe artifact locations, byte-preserving TODOs, robot association, exact reports, migration-stage commits, and clean migration-branch results.
   - _Requirements: 3.1–3.6_
 
-- [ ] 10.1 Implement Jazzy container configuration and build execution with fake-runtime, process, and integration tests.
-  - Add `doctor_ros` package data containing `jazzy.Dockerfile`, based on `ros:jazzy`, include `colcon`, and run `apt-get update` and `rosdep update` during image preparation so the running `uvx`-started MCP server can always access the bundled Dockerfile.
+- [ ] 10.1 Implement Jazzy container configuration and build execution with fake-runtime, process, packaging-resource, and integration tests.
+  - Add `doctor_ros/data/jazzy.Dockerfile` as package data inside the `doctor_ros` package, based on `ros:jazzy`, including `colcon`, and running `apt-get update` and `rosdep update` during image preparation.
+  - Load the bundled Dockerfile with `importlib.resources` from the installed package and never from repository-relative paths, current-working-directory paths, or `__file__` parent paths; ensure the running `uvx`-started MCP server can access it without a checkout.
   - Implement `WorkspaceLayout` detection for catkin workspaces versus single packages, Docker and Podman runtime adapters, configuration validation, external-volume and verified-gitignored output modes, and diagnostics.
-  - When the default image is missing locally, have Build Service build it from the bundled package-data Dockerfile using the selected runtime (`docker build` or `podman build`); custom images remain pulled or verified as before.
+  - When the default image is missing locally, have Build Service build it from the installed package-data Dockerfile using the selected runtime (`docker build` or `podman build`); custom images remain pulled or verified as before.
   - Keep the build-time sequence explicit: source the Jazzy environment, run `rosdep install --from-paths src --ignore-src -y`, then run `colcon build`; mount catkin workspaces at `/ws` with packages under `/ws/src`, and single packages at `/ws/src/<package-name>`.
   - Record runtime, image, migration branch, detected layout, package name, container source path, workspace mount, rosdep/colcon commands and results, and the default-image build operation when performed without leaking host paths into container commands.
-  - Add fake-runtime, process, Docker/Podman, Dockerfile, and integration tests verifying package-data availability, default-image detection and selected-runtime build command, custom-image verification, Dockerfile preparation and build sequence, colcon availability, catkin versus single-package layout and mounts, host-path isolation, output safety, infrastructure diagnostics, source preservation, logged process results, and build-log recording of the image-build operation.
+  - Add fake-runtime, process, Docker/Podman, Dockerfile, installed-resource, and integration tests verifying package-data availability, installed-resource loading, default-image detection and selected-runtime build commands, custom-image verification, Dockerfile preparation and build sequence, `ros:jazzy` and `colcon` availability, `apt-get update` and `rosdep update`, build-time `rosdep install --from-paths src --ignore-src -y` followed by `colcon build`, catkin versus single-package layout and mounts, host-path isolation, output safety, infrastructure diagnostics, source preservation, logged process results, and build-log recording of the image-build operation.
   - _Requirements: 4.1–4.3, 4.5, 4.6_
 
 - [ ] 11.1 Implement bounded build fixes and outcome commits with their tests.
@@ -100,12 +104,14 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
   - Add parser, property, recording-service, adapter-isolation, repeatability, stdout/stderr, and error-mapping tests covering Properties 18–22 and verifying no MCP Tool, credential, or Language Model Service access.
   - _Requirements: 5.1–5.6, 6.4, 6.6_
 
-- [ ] 13.1 Implement the local MCP server and `uvx` packaging with registration, dispatch, isolation, repeatability, and stdio tests.
+- [ ] 13.1 Implement the local MCP server and `uvx` packaging with registration, dispatch, isolation, repeatability, and installed-package stdio tests.
   - Implement `mcp_server.py` and package entry-point configuration for local stdio startup with `uvx`, registering exactly `analyze`, `migrate`, `build`, `verify`, `fleet_config`, and `deploy`.
   - Translate tool arguments directly to shared request models and call shared services or the Scope Status provider; map `fleet_config` to the same provider as CLI `fleet-config`.
   - Do not prompt from MCP, spawn the CLI, import CLI dispatch control flow, call another adapter, read Language Model Service credentials, or access a Language Model Service.
   - Serialize stable outcomes, diagnostics, and result data, and ensure repeated invocations with unchanged workspace state are deterministic.
-  - Add registration, recording-service dispatch, CLI/MCP isolation, repeatability, credential-free, packaging, and one `uvx` stdio-handshake smoke test covering Properties 23–25 and all MCP requirements.
+  - Build the wheel and run the MCP server from outside the repository checkout with `uvx --from <built wheel> doctor-ros-mcp`; complete the stdio handshake, verify exactly the MCP tool surface, and confirm the bundled Dockerfile is readable from the installed package.
+  - Test the pinned Power `mcp.json` command `uvx doctor-ros-mcp@<version>` and the repository-independent CLI command `uvx --from doctor-ros-mcp doctor-ros` without cloning a repository.
+  - Add registration, recording-service dispatch, CLI/MCP isolation, repeatability, credential-free, packaging, installed-resource, exact-tool-surface, and all required `uvx` stdio smoke tests covering Properties 23–25 and all MCP requirements.
   - _Requirements: 6.1–6.6, 5.4, 5.6_
 
 - [ ] 14.1 Verify the complete fixture migration flow in a final end-to-end checkpoint.
@@ -114,6 +120,19 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
   - Verify the Jazzy-container build uses the default image built from the jazzy.Dockerfile bundled as doctor_ros package data, records image/runtime/layout/mount information, logs `apt-get update`, `rosdep update`, build-time `rosdep install --from-paths src --ignore-src -y`, and `colcon build`, and leaves the migration branch clean.
   - Verify that only F0–F3 and F10 behavior is wired and that F4–F9 and AWS behavior remain excluded.
   - _Requirements: 1.1–6.6_
+
+- [ ] 15.1 Validate packaging and document the release process.
+  - Build the sdist and wheel from the authoritative package version, run `twine check` against both artifacts, and add required packaging tests for metadata, package data, entry points, and distribution installation where practical.
+  - Publish the release candidate to TestPyPI, install the TestPyPI distribution with `uvx`, and rerun the installed-package MCP stdio smoke test, including exact tool registration and bundled Dockerfile loading from outside the repository checkout.
+  - Document the release process and specify a GitHub Actions workflow that runs tests and packaging checks, builds the sdist and wheel, verifies the version tag matches the authoritative package version, and publishes to PyPI through trusted publishing when a version tag is pushed.
+  - Do not publish to real PyPI as part of this task; require explicit user go-ahead before any real-PyPI publication.
+  - _Requirements: 6.1–6.6_
+
+## Notes
+
+- All implementation and test tasks are required; no test sub-task is optional.
+- Each task builds on the preceding task and preserves the F0–F3 and F10 scope.
+- Packaging, installed-resource, uvx, and release checks must not publish to real PyPI without explicit user go-ahead.
 
 ## Task Dependency Graph
 
@@ -131,7 +150,8 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
     { "id": 8, "tasks": ["11.1"] },
     { "id": 9, "tasks": ["12.1"] },
     { "id": 10, "tasks": ["13.1"] },
-    { "id": 11, "tasks": ["14.1"] }
+    { "id": 11, "tasks": ["14.1"] },
+    { "id": 12, "tasks": ["15.1"] }
   ]
 }
 ```

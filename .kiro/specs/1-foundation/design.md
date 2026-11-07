@@ -14,6 +14,8 @@ F4–F9 and all AWS behavior are out of scope. No service in this design calls a
 
 The design uses one shared service layer. The CLI and MCP server are adapters over that layer, not peers and not callers of one another. A single robot uses the same models and execution path as a multi-robot migration; its Fleet Interface contains one robot entry.
 
+The implementation is distributed as the publishable Python distribution `doctor-ros-mcp`, which provides the import package `doctor_ros`. Packaging is part of the initial foundation, not a repository-only convenience. The distribution contains the local MCP server, the six-command CLI, all service code, and bundled container assets required at runtime. F0–F3 and F10 behavior remains unchanged when loaded from an installed wheel or sdist.
+
 ## Architecture
 
 ```text
@@ -60,7 +62,9 @@ The service layer returns structured results rather than printing. Adapters own 
 A future implementation should keep the public boundaries small and explicit:
 
 ```text
-doctor_ros/
+src/doctor_ros/
+  data/
+    jazzy.Dockerfile    # wheel/sdist package data loaded with importlib.resources
   domain/
     models.py          # dataclasses/enums and validation
     results.py         # success, failure, incomplete, scope status
@@ -87,6 +91,61 @@ doctor_ros/
 ```
 
 The implementation may choose a different package layout, but it must preserve these boundaries and dependency directions.
+
+## Distribution and package metadata
+
+The initial foundation is a publishable Python distribution named `doctor-ros-mcp` with import package `doctor_ros`. It uses Hatchling through the standard PEP 517 build interface and requires Python `>=3.10`. The distribution metadata declares the Apache-2.0 license, uses the repository `README.md` as the long description, and includes project URLs for the repository, documentation, issue tracker, and release history. The exact project URL values are configuration values in `pyproject.toml`; they do not change service behavior.
+
+The proposed `pyproject.toml` layout is:
+
+```toml
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "doctor-ros-mcp"
+dynamic = ["version"]
+description = "Local ROS 1 to ROS 2 migration services and MCP wrapper"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+classifiers = ["License :: OSI Approved :: Apache Software License"]
+# Runtime dependencies are declared here as the implementation selects them.
+dependencies = []
+
+[project.urls]
+Repository = "<repository URL>"
+Documentation = "<documentation URL>"
+Issues = "<issue tracker URL>"
+Changelog = "<release history URL>"
+
+[project.scripts]
+doctor-ros-mcp = "doctor_ros.mcp_server:main"
+doctor-ros = "doctor_ros.cli:main"
+
+[tool.hatch.version]
+path = "src/doctor_ros/__about__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/doctor_ros"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/doctor_ros/data" = "doctor_ros/data"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
+```
+
+The only authoritative version location is `src/doctor_ros/__about__.py`, containing `__version__ = "<release version>"`. Hatchling reads that value for both the wheel and sdist metadata; no second version in the CLI, MCP server, repository, or release workflow is authoritative. The implementation must replace placeholder project URL values with the repository's actual URLs and choose a concrete release version before publishing.
+
+The two console scripts are the complete public executable surface of the distribution: `doctor-ros-mcp` starts the local stdio MCP server and `doctor-ros` starts the six-command CLI. No additional console script is defined.
+
+### Package data and installed-resource loading
+
+`jazzy.Dockerfile` and future Dockerfiles are package data under the installed `doctor_ros` package, for example `src/doctor_ros/data/jazzy.Dockerfile`. Hatchling includes these files in the wheel and sdist. Runtime code loads them with `importlib.resources` from the installed package, such as `importlib.resources.files("doctor_ros").joinpath("data", "jazzy.Dockerfile")`, and reads or materializes the resource through the `importlib.resources` API when a filesystem path is required. It never constructs a Dockerfile path relative to the repository, current working directory, source checkout, or `__file__` parent directories.
+
+The running MCP server therefore resolves bundled Dockerfiles from the installed `doctor_ros` package even when started by `uvx` without a checkout. Docker and Podman selection, image verification, default-image build behavior, workspace layout detection, and build command sequencing remain the Build Service behavior specified below; only the source of the bundled Dockerfile changes to installed package resources.
 
 ## Components and Interfaces
 
@@ -331,6 +390,8 @@ class BuildRequest:
     configuration: BuildConfiguration
 ```
 
+The default Jazzy image is prepared from the bundled `doctor_ros/data/jazzy.Dockerfile` resource when it is not already available locally. The Build Service obtains that resource through `importlib.resources`, materializes it only for the selected Docker or Podman build operation, and records the image-preparation operation. It does not use a repository-relative Dockerfile path. The Dockerfile remains based on `ros:jazzy`, includes `colcon`, and performs the required `apt-get update` and `rosdep update` preparation. A configured custom image is pulled or verified using the existing runtime adapter behavior.
+
 The Build Service first validates the recorded migration branch, runtime selection, image value, workspace mount, output mode, and workspace layout settings. With `workspace_layout: "auto"`, it detects a catkin workspace when the repository contains a `src/` workspace directory and detects a single package from its package manifest. A catkin workspace is mounted at `/ws` with packages under `/ws/src`. A single package is mounted at `/ws/src/<package-name>` so `colcon` builds it from the standard workspace source location. The detected `WorkspaceLayout`, package name, and container mount path are included in diagnostics and the build log. An explicit layout must agree with the detected repository structure.
 
 It chooses one runtime adapter:
@@ -339,10 +400,11 @@ It chooses one runtime adapter:
 class ContainerRuntime(Protocol):
     name: Literal["docker", "podman"]
     def pull_or_verify(self, image: str) -> None: ...
+    def build_image(self, dockerfile: Path, image: str) -> None: ...
     def run_build(self, image: str, layout: WorkspaceLayout, env: Mapping[str, str]) -> tuple[ProcessResult, ProcessResult]: ...
 ```
 
-The Docker adapter invokes only Docker. The Podman adapter invokes only Podman. Each records the selected runtime and configured image. The default output mode is an external container volume outside the repository. A gitignored mode is accepted only after verifying that `build/`, `install/`, and `log/` are ignored on the migration branch.
+The Docker adapter invokes only Docker for image preparation and builds. The Podman adapter invokes only Podman for image preparation and builds. Each records the selected runtime and configured image. When the configured default image is absent, `build_image` receives the materialized installed package resource and builds it with the selected runtime; custom images use `pull_or_verify` as before. The default output mode is an external container volume outside the repository. A gitignored mode is accepted only after verifying that `build/`, `install/`, and `log/` are ignored on the migration branch.
 
 The container mounts the detected layout, sources the ROS 2 Jazzy environment, and first runs `rosdep install --from-paths src --ignore-src -y` inside the container. Only after rosdep succeeds does it run `colcon build`. The host does not need a ROS installation. Container paths and host paths are kept separate in the command model so a host path cannot leak into the Linux container command.
 
@@ -407,17 +469,46 @@ CLI error output goes to stderr; machine-readable result output goes to stdout. 
 
 ## Local uvx stdio MCP server (F10)
 
-The MCP entry point is packaged so an operator can start it with `uvx`. It communicates over stdio using the MCP protocol and registers exactly these tool names:
+The `doctor-ros-mcp` distribution's `doctor-ros-mcp` console script starts the MCP server. It communicates over stdio using the MCP protocol and registers exactly these tool names:
 
 ```text
 analyze, migrate, build, verify, fleet_config, deploy
+```
+
+The Power's `mcp.json` starts the installed server without cloning the repository:
+
+```json
+{
+  "command": "uvx",
+  "args": ["doctor-ros-mcp@<pinned-version>"]
+}
+```
+
+`<pinned-version>` is a concrete release version in the checked-in Power configuration, not a floating latest selector. `uvx` installs the `doctor-ros-mcp` Python distribution into an isolated environment and executes its console script. The MCP server does not depend on a checkout, repository-relative imports, or repository-relative Dockerfile paths. The running server resolves `jazzy.Dockerfile` and future Dockerfiles through `importlib.resources` from the installed `doctor_ros` package.
+
+The CLI is also available without repository cloning:
+
+```text
+uvx --from doctor-ros-mcp doctor-ros <command> [options]
 ```
 
 `fleet_config` maps to the same scope-status provider as the CLI command `fleet-config`. The server translates tool arguments, including an optional branch argument for `analyze`, into the corresponding request model and calls the shared service directly. It does not prompt for a branch, spawn the CLI, import the CLI dispatch path, or call another adapter. When setup needs an alternative branch, the MCP caller supplies the branch argument; the Kiro agent obtains that value from the user in chat before invoking the tool. The CLI and MCP adapters can share request/result serializers and the scope-status provider, but not adapter control flow.
 
 MCP tool results include a stable outcome, diagnostics, and serialized result data. Service success and failure map to corresponding MCP results. Scope tools return the same deterministic status and process-result outcome as the CLI for equivalent arguments. Missing language-model credentials are normal; no credential lookup is performed.
 
-The uvx startup and stdio handshake are smoke-tested once per supported packaging environment. Tool registration and direct dispatch are unit-tested through a recording service container.
+The packaging smoke test builds a wheel, starts the server with `uvx --from <built wheel> doctor-ros-mcp`, completes the stdio handshake, verifies the exact tool registration, and confirms that the running installed package can read the bundled Dockerfile through `importlib.resources`. The smoke test runs from outside the repository checkout so repository-relative resource access would fail. Tool registration and direct dispatch are unit-tested through a recording service container.
+
+## Release design
+
+A release candidate is built from the authoritative version in `src/doctor_ros/__about__.py` with Hatchling into both an sdist and a wheel. The release checks run in this order:
+
+1. build the sdist and wheel;
+2. run `twine check` against both artifacts;
+3. publish the artifacts to TestPyPI;
+4. install the TestPyPI distribution with `uvx`, using `uvx --from doctor-ros-mcp==<version> doctor-ros-mcp` and `uvx --from doctor-ros-mcp==<version> doctor-ros` as applicable;
+5. rerun the installed-package stdio smoke test, including the bundled Dockerfile read check.
+
+The project documents a GitHub Actions release workflow that runs tests and packaging checks, builds the sdist and wheel, and publishes to PyPI with trusted publishing when a version tag is pushed. The workflow verifies that the tag matches the authoritative package version and does not store a PyPI token. Real PyPI publication requires a separate explicit user go-ahead and is not performed by the implementation or by ordinary tests, builds, or TestPyPI validation.
 
 ## Artifact, path, and commit policy
 
@@ -481,7 +572,7 @@ Use both example/integration tests and property-based tests. Property tests use 
 Feature: ros1-to-ros2-migration, Property N: <property text>
 ```
 
-Unit tests cover pure models, path policy, parser dispatch, rule outcomes, result mapping, and adapter isolation. Git-related property tests use the fake `GitRepository` port with recording and failure-injecting implementations, so branch safety and rollback properties run without depending on host Git behavior. A small number of integration tests cover the real Git adapter, including repository snapshots, branch creation/checkout, commits, and clean-tree verification. Temporary repositories cover exact artifacts and stage commits where adapter integration is required. Runtime smoke/integration tests cover one Docker and one Podman execution where available. The uvx stdio handshake is a single smoke test because it validates packaging and process wiring rather than a variable algorithm.
+Unit tests cover pure models, path policy, parser dispatch, rule outcomes, result mapping, package metadata, installed package-data loading, and adapter isolation. Git-related property tests use the fake `GitRepository` port with recording and failure-injecting implementations, so branch safety and rollback properties run without depending on host Git behavior. A small number of integration tests cover the real Git adapter, including repository snapshots, branch creation/checkout, commits, and clean-tree verification. Temporary repositories cover exact artifacts and stage commits where adapter integration is required. Runtime smoke/integration tests cover one Docker and one Podman execution where available. The packaging smoke test builds a wheel, runs `uvx --from <built wheel> doctor-ros-mcp` from outside the repository checkout, completes the stdio handshake, and confirms that the installed package reads the bundled Dockerfile through `importlib.resources`; the same test is rerun after TestPyPI installation. This is a single smoke test per packaging environment because it validates distribution and process wiring rather than a variable algorithm.
 
 ## Correctness Properties
 
