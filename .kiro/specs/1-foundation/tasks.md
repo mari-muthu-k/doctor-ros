@@ -7,9 +7,9 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
 ## Tasks
 
 - [ ] 1.1 Establish the shared Python foundation, package metadata, and its required tests if it's not created already.
-  - Create `pyproject.toml` from the start with the standard Hatchling build backend, distribution name `doctor-ros-mcp`, import package `doctor_ros`, Python `>=3.10`, Apache-2.0 license, repository `README.md` as the long description, project URLs, and one authoritative version location in `src/doctor_ros/__about__.py`.
-  - Configure package data so bundled Dockerfiles under `doctor_ros/data/` are included in both wheel and sdist distributions, and define exactly two console scripts: `doctor-ros-mcp` for the MCP server and `doctor-ros` for the CLI.
-  - Create the `doctor_ros/` package, domain models, result types, structured diagnostics, request/result models, port protocols, normalized repository-relative path handling, and the `ArtifactPolicy` boundary.
+  - Create `pyproject.toml` from the start with the standard Hatchling build backend, distribution name `doctor-ros-mcp`, src-layout package `src/doctor_ros/`, Python `>=3.10`, Apache-2.0 license, repository `README.md` as the long description, project URLs, and one authoritative version location in `src/doctor_ros/__about__.py` set exactly to `0.1.0.dev0`; state that the first real release will be `0.1.0`.
+  - Configure package data so bundled Dockerfiles under `src/doctor_ros/data/` are included in both wheel and sdist distributions, and define exactly two console scripts: `doctor-ros-mcp` for the MCP server and `doctor-ros` for the CLI.
+  - Create the `src/doctor_ros/` package, domain models, result types, structured diagnostics, request/result models, port protocols, normalized repository-relative path handling, and the `ArtifactPolicy` boundary.
   - Implement models and protocols for repository snapshots, stage context, Fleet Interface records, migration changes and TODO markers, build configuration and requests, diagnostics, service outcomes, and scope status.
   - Keep domain models free of process, filesystem, Git, container, CLI, and MCP side effects.
   - Write focused unit and property tests for model validation, serialization boundaries, result mapping, path containment, allowed and rejected artifact paths, and side-effect-free domain behavior.
@@ -110,7 +110,7 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
   - Do not prompt from MCP, spawn the CLI, import CLI dispatch control flow, call another adapter, read Language Model Service credentials, or access a Language Model Service.
   - Serialize stable outcomes, diagnostics, and result data, and ensure repeated invocations with unchanged workspace state are deterministic.
   - Build the wheel and run the MCP server from outside the repository checkout with `uvx --from <built wheel> doctor-ros-mcp`; complete the stdio handshake, verify exactly the MCP tool surface, and confirm the bundled Dockerfile is readable from the installed package.
-  - Test the pinned Power `mcp.json` command `uvx doctor-ros-mcp@<version>` and the repository-independent CLI command `uvx --from doctor-ros-mcp doctor-ros` without cloning a repository.
+  - Test the repository-independent CLI command `uvx --from doctor-ros-mcp doctor-ros` without cloning a repository.
   - Add registration, recording-service dispatch, CLI/MCP isolation, repeatability, credential-free, packaging, installed-resource, exact-tool-surface, and all required `uvx` stdio smoke tests covering Properties 23–25 and all MCP requirements.
   - _Requirements: 6.1–6.6, 5.4, 5.6_
 
@@ -123,7 +123,8 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
 
 - [ ] 15.1 Validate packaging and document the release process.
   - Build the sdist and wheel from the authoritative package version, run `twine check` against both artifacts, and add required packaging tests for metadata, package data, entry points, and distribution installation where practical.
-  - Publish the release candidate to TestPyPI, install the TestPyPI distribution with `uvx`, and rerun the installed-package MCP stdio smoke test, including exact tool registration and bundled Dockerfile loading from outside the repository checkout.
+  - Publish the release candidate to TestPyPI; TestPyPI requires the user to have a TestPyPI account, and the distribution name `doctor-ros-mcp` may need to be registered there before publication. Install the TestPyPI distribution with `uvx --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ doctor-ros-mcp`, and rerun the installed-package MCP stdio smoke test, including exact tool registration and bundled Dockerfile loading from outside the repository checkout.
+  - After the user explicitly approves a real PyPI release of version `0.1.0`, verify `uvx doctor-ros-mcp@0.1.0`; do not run this check now because real PyPI currently has only placeholder releases `0.0.1` and `0.0.2`.
   - Document the release process and specify a GitHub Actions workflow that runs tests and packaging checks, builds the sdist and wheel, verifies the version tag matches the authoritative package version, and publishes to PyPI through trusted publishing when a version tag is pushed.
   - Do not publish to real PyPI as part of this task; require explicit user go-ahead before any real-PyPI publication.
   - _Requirements: 6.1–6.6_
