@@ -1,0 +1,14 @@
+<launch>
+  <arg name="robot_namespace" default="/robot_1" />
+  <arg name="config_file" default="$(find cpp_fleet_bot)/config/controller.yaml" />
+  <group ns="$(arg robot_namespace)">
+    <rosparam command="load" file="$(arg config_file)" />
+    <node pkg="cpp_fleet_bot" type="fleet_listener" name="listener" output="screen">
+      <param name="map_frame" value="map" />
+      <param name="odom_frame" value="odom" />
+      <param name="base_frame" value="base_link" />
+      <remap from="cpp_status" to="status" />
+      <remap from="navigation_goal" to="goal" />
+    </node>
+  </group>
+</launch>

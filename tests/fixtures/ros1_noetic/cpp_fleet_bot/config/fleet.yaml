@@ -1,0 +1,23 @@
+fleet:
+  name: clinic_fleet
+  ros_master_topology: shared_ros_master
+  configuration_format: yaml
+  source_locations:
+    - path: src/fleet_listener.cpp
+      declarations: [roscpp, tf_listener, status_topic, dispatch_service]
+    - path: launch/fleet_robot.launch
+      declarations: [robot_namespace, rosparam, remap]
+robots:
+  - id: robot_1
+    namespace: /robot_1
+    frames: [map, odom, base_link]
+    capabilities: [navigation, transport]
+    topics:
+      status:
+        name: /robot_1/cpp_status
+        type: cpp_fleet_bot/RobotStatus
+        queue_size: 10
+    services:
+      dispatch:
+        name: /robot_1/cpp_dispatch
+        type: cpp_fleet_bot/Dispatch

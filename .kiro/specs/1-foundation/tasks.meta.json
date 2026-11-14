@@ -1,0 +1,185 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Establish the shared Python foundation, package metadata, and its required tests if it's not created already.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581112938
+      },
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581127274
+      }
+    ],
+    "2.1 Create ROS 1 Noetic fixtures and fixture validation tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114115
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794582032645
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794582538593
+      }
+    ],
+    "3.1 Implement safe repository setup with fake-port properties and real-Git integration tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114450
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794582549794
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794583324447
+      }
+    ],
+    "4.1 Implement stage context and commit orchestration with its tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114559
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794583353678
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794583853768
+      }
+    ],
+    "5.1 Implement analysis and Fleet Interface recording with property, parser, fixture, and temporary-Git tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114637
+      },
+      {
+        "executionId": "456c750f-6ba1-480e-a27d-43c84a74388e",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794583873389
+      },
+      {
+        "executionId": "175fd4ff-0e30-47d7-b417-90ffe095e0ab",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794584146315
+      },
+      {
+        "executionId": "d5063ccd-baa7-4a19-a6df-1444c39cc9c2",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794586497666
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794630934359
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794631837481
+      }
+    ],
+    "6.1 Implement Python `ast` migration rules and their deterministic tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114758
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794631845187
+      }
+    ],
+    "7.1 Implement C++ `tree-sitter-cpp` migration rules and their deterministic tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114829
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794631845248
+      }
+    ],
+    "8.1 Implement metadata, interfaces, and launch rules with their tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581114937
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794631845092
+      }
+    ],
+    "9.1 Implement `MigrationService` with migration, property, artifact-policy, and commit tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115015
+      }
+    ],
+    "10.1 Implement Jazzy container configuration and build execution with fake-runtime, process, packaging-resource, and integration tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115084
+      }
+    ],
+    "11.1 Implement bounded build fixes and outcome commits with their tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115163
+      }
+    ],
+    "12.1 Implement the six-command CLI with parser, dispatch, isolation, repeatability, and error tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115234
+      }
+    ],
+    "13.1 Implement the local MCP server and `uvx` packaging with registration, dispatch, isolation, repeatability, and installed-package stdio tests.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115301
+      }
+    ],
+    "14.1 Verify the complete fixture migration flow in a final end-to-end checkpoint.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115376
+      }
+    ],
+    "15.1 Validate packaging and document the release process.": [
+      {
+        "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
+        "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
+        "timestamp": 1794581115480
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+mission_id: deliver_lab_samples
+default_robot: robot_1
+stops:
+  - name: pharmacy
+    frame: map
+    pose: [3.0, 1.5, 0.0]
+  - name: laboratory
+    frame: map
+    pose: [8.0, 2.0, 1.57]

@@ -1,0 +1,10 @@
+robot_id: robot_1
+robot_namespace: /robot_1
+map_frame: map
+odom_frame: odom
+base_frame: base_link
+status_topic: status
+dispatch_service: dispatch
+move_base_action: move_base
+status_queue_size: 10
+status_latched: true

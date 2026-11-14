@@ -1,0 +1,5 @@
+geometry_msgs/PoseStamped target
+---
+DeliveryStatus result
+---
+float32 distance_remaining

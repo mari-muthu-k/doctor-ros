@@ -1,0 +1,4 @@
+mission_id: transport_supplies
+robot_id: robot_1
+source_frame: map
+target_frame: map
