@@ -35,6 +35,22 @@ class ProcessResult:
     def display_command(self) -> str:
         return shlex.join((self.executable, *self.argv))
 
+    def to_dict(self) -> dict[str, object]:
+        """Return a stable, diagnostic-safe process record."""
+        return {
+            "executable": self.executable,
+            "argv": list(self.argv),
+            "display_command": self.display_command,
+            "exit_code": self.exit_code,
+            "stdout": self.stdout,
+            "stderr": self.stderr,
+            "duration_seconds": self.duration_seconds,
+            "timed_out": self.timed_out,
+            "canceled": self.canceled,
+            "missing_executable": self.missing_executable,
+            "succeeded": self.succeeded,
+        }
+
 
 class ProcessRunner:
     """Run an executable without invoking a shell or constructing command strings."""

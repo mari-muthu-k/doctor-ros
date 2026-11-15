@@ -238,6 +238,17 @@ class StageCommitter:
                 "refusing to commit because the active branch is not the recorded migration branch.",
                 configured_value=context.migration_branch,
             )
+        # A repeat of an already committed deterministic stage has no Git
+        # changes to commit. Treat that clean no-op as a successful, idempotent
+        # outcome instead of asking Git to create an impossible empty commit.
+        if not all_paths:
+            return StageCommitResult(
+                outcome=outcome,
+                diagnostics=(),
+                migration_branch=context.migration_branch,
+                committed=True,
+                data={"commit_message": f"{stage}: {outcome}", "staged_paths": [], "noop": True},
+            )
         try:
             self.git.stage(all_paths)
         except Exception as exc:
@@ -338,9 +349,14 @@ class StageCommitter:
         return self.commit(context, "migrate", outcome, artifacts, source_paths=source_paths)
 
     def commit_build(
-        self, context: StageContext, outcome: str, artifacts: Sequence[str | Path]
+        self,
+        context: StageContext,
+        outcome: str,
+        artifacts: Sequence[str | Path],
+        *,
+        source_paths: Sequence[str | Path] = (),
     ) -> StageCommitResult:
-        return self.commit(context, "build", outcome, artifacts)
+        return self.commit(context, "build", outcome, artifacts, source_paths=source_paths)
 
 
 # This alias makes the intent explicit to services that want a small callable seam.

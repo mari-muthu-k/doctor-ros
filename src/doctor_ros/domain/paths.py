@@ -121,6 +121,11 @@ class ArtifactPolicy:
             return False
         if normalized in self._EXACT.get(stage, frozenset()):
             return True
+        if stage == "build" and source_path:
+            return (
+                not normalized.startswith("migration/")
+                and PurePosixPath(normalized).name in {"package.xml", "CMakeLists.txt"}
+            )
         if stage == "build" and normalized.startswith("migration/logs/"):
             return normalized != "migration/logs/"
         return stage == "migrate" and source_path and not normalized.startswith("migration/")

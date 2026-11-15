@@ -106,6 +106,11 @@
         "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
         "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
         "timestamp": 1794631845187
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794634625011
       }
     ],
     "7.1 Implement C++ `tree-sitter-cpp` migration rules and their deterministic tests.": [
@@ -118,6 +123,11 @@
         "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
         "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
         "timestamp": 1794631845248
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794634624927
       }
     ],
     "8.1 Implement metadata, interfaces, and launch rules with their tests.": [
@@ -130,6 +140,11 @@
         "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
         "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
         "timestamp": 1794631845092
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794634625111
       }
     ],
     "9.1 Implement `MigrationService` with migration, property, artifact-policy, and commit tests.": [
@@ -137,6 +152,16 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115015
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794634633019
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794636181713
       }
     ],
     "10.1 Implement Jazzy container configuration and build execution with fake-runtime, process, packaging-resource, and integration tests.": [
@@ -144,6 +169,16 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115084
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794636248473
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794739598257
       }
     ],
     "11.1 Implement bounded build fixes and outcome commits with their tests.": [
@@ -151,6 +186,16 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115163
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794739638100
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794747149033
       }
     ],
     "12.1 Implement the six-command CLI with parser, dispatch, isolation, repeatability, and error tests.": [
@@ -158,6 +203,16 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115234
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794747165864
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794748749083
       }
     ],
     "13.1 Implement the local MCP server and `uvx` packaging with registration, dispatch, isolation, repeatability, and installed-package stdio tests.": [
@@ -165,6 +220,16 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115301
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794748758072
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794749571925
       }
     ],
     "14.1 Verify the complete fixture migration flow in a final end-to-end checkpoint.": [
@@ -172,6 +237,16 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115376
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794749709691
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794751280377
       }
     ],
     "15.1 Validate packaging and document the release process.": [
@@ -179,6 +254,21 @@
         "executionId": "a27bac3a-87e9-4d97-83ea-54ed49f4dca9",
         "chatSessionId": "sess_be2aaf7e-45b7-47fd-987a-901d2c344923",
         "timestamp": 1794581115480
+      },
+      {
+        "executionId": "70c1cca2-967f-4e0a-87b3-059588354a8c",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794751304452
+      },
+      {
+        "executionId": "a8a8b404-5af1-4d56-8717-191231ba484b",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794759892222
+      },
+      {
+        "executionId": "a8a8b404-5af1-4d56-8717-191231ba484b",
+        "chatSessionId": "sess_2538feae-3fd8-4883-a09d-a9fb4ef01477",
+        "timestamp": 1794760685502
       }
     ]
   }

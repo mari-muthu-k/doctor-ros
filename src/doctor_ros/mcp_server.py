@@ -1,0 +1,490 @@
+"""Local, dependency-free MCP server for Doctor ROS.
+
+The server implements the MCP JSON-RPC stdio transport directly so the
+published package has no network, credential, or language-model dependency.
+Each request creates a fresh service graph by default.  Service methods return
+structured domain results; this adapter owns only protocol translation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, IO, Mapping, Sequence
+
+from doctor_ros import __version__
+from doctor_ros.domain.models import (
+    AnalysisRequest,
+    BuildConfiguration,
+    BuildRequest,
+    Diagnostic,
+    MigrationRequest,
+    ScopeStatus,
+    ServiceResult,
+    SetupState,
+    StageContext,
+)
+from doctor_ros.ports.filesystem import FileSystemAdapter
+from doctor_ros.ports.git import GitRepositoryAdapter
+from doctor_ros.services.analysis import AnalysisService
+from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
+from doctor_ros.services.migration import MigrationService
+from doctor_ros.services.scope import ScopeStatusProvider
+from doctor_ros.services.staging import StageContextError, StageContextLoader
+
+
+TOOL_NAMES = ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
+_SCOPE_TO_CLI = {"verify": "verify", "fleet_config": "fleet-config", "deploy": "deploy"}
+
+
+@dataclass
+class ServiceContainer:
+    """The shared services used by one MCP request."""
+
+    analysis: Any
+    migration: Any
+    build: Any
+    scope: Any
+
+
+@dataclass(frozen=True)
+class ToolDefinition:
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": _jsonable(self.input_schema),
+        }
+
+
+class MCPError(ValueError):
+    """An error that maps to a JSON-RPC error response."""
+
+    def __init__(self, code: int, message: str, data: Any = None):
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+_COMMON_PROPERTIES: dict[str, Any] = {
+    "repository": {"type": "string", "description": "Migration repository root."},
+    "branch": {"type": "string", "description": "Alternative branch for analyze or recorded branch for later stages."},
+    "state": {"type": "string", "description": "Optional path to the authoritative migration state file."},
+    "robot_id": {"type": "string", "description": "Optional source robot identifier."},
+}
+
+
+def _schema(*, build: bool = False, scope: bool = False) -> dict[str, Any]:
+    properties: dict[str, Any] = dict(_COMMON_PROPERTIES)
+    if build:
+        properties.update({
+            "runtime": {"type": "string", "enum": ["docker", "podman"]},
+            "image": {"type": "string"},
+            "workspace_mount": {"type": "string"},
+            "output_mode": {"type": "string", "enum": ["external_volume", "gitignored_paths"]},
+            "workspace_layout": {"type": "string", "enum": ["auto", "catkin_workspace", "single_package"]},
+            "package_name": {"type": "string"},
+            "env": {"type": "object", "additionalProperties": {"type": "string"}},
+        })
+    return {"type": "object", "properties": properties, "additionalProperties": False}
+
+
+_TOOL_DEFINITIONS = (
+    ToolDefinition("analyze", "Inventory a ROS 1 migration workspace.", _schema()),
+    ToolDefinition("migrate", "Apply deterministic ROS 1 to ROS 2 migration rules.", _schema()),
+    ToolDefinition("build", "Build migrated ROS 2 source in a configured Jazzy container.", _schema(build=True)),
+    ToolDefinition("verify", "Return the deterministic foundation scope status for verify.", _schema(scope=True)),
+    ToolDefinition("fleet_config", "Return the deterministic foundation scope status for fleet configuration.", _schema(scope=True)),
+    ToolDefinition("deploy", "Return the deterministic foundation scope status for deploy.", _schema(scope=True)),
+)
+_TOOL_BY_NAME = {tool.name: tool for tool in _TOOL_DEFINITIONS}
+
+
+def create_services(repository_root: Path) -> ServiceContainer:
+    """Create an isolated service graph for a single request."""
+
+    git = GitRepositoryAdapter(repository_root)
+    return ServiceContainer(
+        analysis=AnalysisService(git),
+        migration=MigrationService(git),
+        build=BuildService(git),
+        scope=ScopeStatusProvider(),
+    )
+
+
+def _jsonable(value: Any) -> Any:
+    if hasattr(value, "to_dict"):
+        return _jsonable(value.to_dict())
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list, set, frozenset)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
+def _service(container: Any, name: str) -> Any:
+    aliases = {
+        "analysis": ("analysis", "analysis_service"),
+        "migration": ("migration", "migration_service"),
+        "build": ("build", "build_service"),
+        "scope": ("scope", "scope_provider"),
+    }
+    if isinstance(container, Mapping):
+        for alias in aliases[name]:
+            if alias in container:
+                return container[alias]
+    else:
+        for alias in aliases[name]:
+            if hasattr(container, alias):
+                return getattr(container, alias)
+    raise MCPError(-32603, f"service container is missing {name}")
+
+
+def _repository_root(arguments: Mapping[str, Any]) -> Path:
+    value = arguments.get("repository", arguments.get("repository_root", arguments.get("repo", ".")))
+    if not isinstance(value, str) or not value.strip():
+        raise MCPError(-32602, "repository must be a non-empty string")
+    root = Path(value).expanduser().resolve()
+    if not root.is_dir():
+        raise MCPError(-32602, f"repository root does not exist or is not a directory: {root}")
+    return root
+
+
+def _optional_string(arguments: Mapping[str, Any], name: str) -> str | None:
+    value = arguments.get(name)
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise MCPError(-32602, f"{name} must be a non-empty string when provided")
+    return value
+
+
+def _state_path(root: Path, value: str | None) -> Path | None:
+    if value is None:
+        return None
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    path = path.resolve()
+    if not path.is_file():
+        raise MCPError(-32602, f"migration state file does not exist: {path}")
+    return path
+
+
+def _load_context(root: Path, state_value: str | None) -> StageContext:
+    try:
+        state = _state_path(root, state_value)
+        if state is not None:
+            return StageContext.from_setup_state(root, SetupState.from_yaml(state.read_text(encoding="utf-8")))
+        return StageContextLoader(FileSystemAdapter(root)).load(root)
+    except MCPError:
+        raise
+    except StageContextError as exc:
+        raise MCPError(-32602, str(exc)) from exc
+    except Exception as exc:
+        raise MCPError(-32602, f"migration state is invalid: {exc}") from exc
+
+
+def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, Mapping):
+        raise MCPError(-32602, "tool arguments must be an object")
+    allowed = set(_TOOL_BY_NAME[name].input_schema.get("properties", {}))
+    # ``repository_root`` and ``repo`` are harmless aliases for clients that
+    # use the domain request field rather than the CLI spelling.
+    if name not in _SCOPE_TO_CLI:
+        allowed.update({"repository_root", "repo"})
+    unknown = sorted(set(arguments) - allowed)
+    if unknown:
+        raise MCPError(-32602, f"unknown tool argument: {unknown[0]}")
+    return dict(arguments)
+
+
+def _service_payload(tool_name: str, result: Any) -> dict[str, Any]:
+    if isinstance(result, ServiceResult):
+        payload = result.to_dict()
+    else:
+        payload = {
+            "outcome": getattr(result, "outcome", "failure"),
+            "diagnostics": _jsonable(getattr(result, "diagnostics", ())),
+            "migration_branch": getattr(result, "migration_branch", None),
+            "committed": bool(getattr(result, "committed", False)),
+            "data": _jsonable(getattr(result, "data", {})),
+        }
+    payload = _jsonable(payload)
+    outcome = payload.get("outcome", "failure")
+    if outcome not in ("success", "failure", "incomplete"):
+        outcome = "failure"
+    payload["outcome"] = outcome
+    payload["completed"] = outcome == "success"
+    payload["tool"] = tool_name
+    for field in ("context", "fleet_interface", "inventory", "changes", "todos", "layout", "fix_attempts"):
+        value = getattr(result, field, None)
+        if value is not None:
+            payload[field] = _jsonable(value)
+    return payload
+
+
+def _scope_payload(tool_name: str, status: ScopeStatus) -> dict[str, Any]:
+    cli_command = _SCOPE_TO_CLI[tool_name]
+    scope_status = status.to_dict()
+    return {
+        "command": cli_command,
+        "tool": tool_name,
+        "outcome": "success",
+        "completed": True,
+        "scope_status": scope_status,
+        "diagnostics": [],
+        "migration_branch": None,
+        "committed": False,
+        "data": {"scope_status": scope_status},
+    }
+
+
+def dispatch_tool(
+    name: str,
+    arguments: Mapping[str, Any] | None = None,
+    services: Any | None = None,
+    *,
+    service_factory: Callable[[Path], Any] | None = None,
+) -> dict[str, Any]:
+    """Dispatch one tool directly to a shared service or scope provider."""
+
+    if name not in _TOOL_BY_NAME:
+        raise MCPError(-32602, f"unknown tool: {name}")
+    args = _validate_arguments(name, arguments)
+    if name in _SCOPE_TO_CLI:
+        container = services
+        if container is None:
+            container = ServiceContainer(None, None, None, ScopeStatusProvider())
+        status_method = getattr(_service(container, "scope"), "status", None)
+        if status_method is None:
+            raise MCPError(-32603, "scope status provider does not implement status()")
+        status = status_method(_SCOPE_TO_CLI[name])
+        if not isinstance(status, ScopeStatus):
+            if isinstance(status, Mapping):
+                status = ScopeStatus(**status)
+            else:
+                raise MCPError(-32603, "scope status provider returned an invalid result")
+        return _scope_payload(name, status)
+
+    root = _repository_root(args)
+    container = services if services is not None else (service_factory or create_services)(root)
+    if name == "analyze":
+        result = _service(container, "analysis").analyze(
+            AnalysisRequest(root, _optional_string(args, "branch"), _optional_string(args, "robot_id"))
+        )
+    else:
+        context = _load_context(root, _optional_string(args, "state"))
+        branch = _optional_string(args, "branch")
+        if branch is not None and branch != context.migration_branch:
+            raise MCPError(-32602, "branch must match the recorded migration branch for this tool")
+        if name == "migrate":
+            result = _service(container, "migration").migrate(
+                MigrationRequest(context, robot_id=_optional_string(args, "robot_id"))
+            )
+        else:
+            runtime = args.get("runtime", "docker")
+            image = args.get("image", DEFAULT_JAZZY_IMAGE)
+            workspace_mount = args.get("workspace_mount", args.get("mount", str(root)))
+            if not isinstance(runtime, str) or runtime not in ("docker", "podman"):
+                raise MCPError(-32602, "runtime must be docker or podman")
+            if not isinstance(image, str) or not image.strip():
+                raise MCPError(-32602, "image must be a non-empty string")
+            if not isinstance(workspace_mount, str) or not workspace_mount.strip():
+                raise MCPError(-32602, "workspace_mount must be a non-empty string")
+            output_mode = args.get("output_mode", "external_volume")
+            workspace_layout = args.get("workspace_layout", "auto")
+            if output_mode not in ("external_volume", "gitignored_paths"):
+                raise MCPError(-32602, "output_mode must be external_volume or gitignored_paths")
+            if workspace_layout not in ("auto", "catkin_workspace", "single_package"):
+                raise MCPError(-32602, "workspace_layout is invalid")
+            package_name = args.get("package_name")
+            if package_name is not None and (not isinstance(package_name, str) or not package_name.strip()):
+                raise MCPError(-32602, "package_name must be a non-empty string when provided")
+            environment = args.get("env", {})
+            if not isinstance(environment, Mapping) or any(
+                not isinstance(key, str) or not isinstance(value, str) for key, value in environment.items()
+            ):
+                raise MCPError(-32602, "env must be an object containing string values")
+            configuration = BuildConfiguration(
+                runtime=runtime,
+                image=image,
+                workspace_mount=Path(workspace_mount).expanduser().resolve(),
+                environment=dict(environment),
+                output_mode=output_mode,
+                workspace_layout=workspace_layout,
+                package_name=package_name,
+            )
+            result = _service(container, "build").build(BuildRequest(context, configuration))
+    return _service_payload(name, result)
+
+
+def _text_result(payload: Mapping[str, Any], *, is_error: bool = False) -> dict[str, Any]:
+    text = json.dumps(_jsonable(payload), sort_keys=True, separators=(",", ":"))
+    return {"content": [{"type": "text", "text": text}], "structuredContent": _jsonable(payload), "isError": is_error}
+
+
+class MCPServer:
+    """JSON-RPC MCP server with deterministic registration and stdio I/O."""
+
+    def __init__(
+        self,
+        services: Any | None = None,
+        *,
+        service_factory: Callable[[Path], Any] | None = None,
+    ):
+        self._services = services
+        self._service_factory = service_factory
+
+    @property
+    def tool_names(self) -> tuple[str, ...]:
+        return TOOL_NAMES
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return [tool.to_dict() for tool in _TOOL_DEFINITIONS]
+
+    def call_tool(self, name: str, arguments: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        try:
+            payload = dispatch_tool(
+                name,
+                arguments,
+                self._services,
+                service_factory=self._service_factory,
+            )
+            return _text_result(payload, is_error=payload.get("outcome") != "success")
+        except MCPError:
+            raise
+        except Exception as exc:
+            payload = {
+                "tool": name,
+                "outcome": "failure",
+                "completed": False,
+                "diagnostics": [{"code": "service_exception", "message": f"{name} operation failed.", "cause": str(exc)}],
+                "migration_branch": None,
+                "committed": False,
+                "data": {},
+            }
+            return _text_result(payload, is_error=True)
+
+    def handle_request(self, request: Any) -> dict[str, Any] | None:
+        if not isinstance(request, Mapping):
+            return _rpc_error(None, -32600, "invalid request")
+        request_id = request.get("id")
+        if request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+            return _rpc_error(request_id, -32600, "invalid request") if "id" in request else None
+        method = request["method"]
+        params = request.get("params", {})
+        if method == "notifications/initialized" or method == "notifications/cancelled":
+            return None
+        try:
+            if method == "initialize":
+                if params is not None and not isinstance(params, Mapping):
+                    raise MCPError(-32602, "initialize params must be an object")
+                result = {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "doctor-ros-mcp", "version": __version__},
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": self.list_tools()}
+            elif method == "tools/call":
+                if not isinstance(params, Mapping):
+                    raise MCPError(-32602, "tools/call params must be an object")
+                name = params.get("name")
+                if not isinstance(name, str):
+                    raise MCPError(-32602, "tools/call requires a tool name")
+                result = self.call_tool(name, params.get("arguments", {}))
+            else:
+                return _rpc_error(request_id, -32601, f"method not found: {method}") if "id" in request else None
+        except MCPError as exc:
+            return _rpc_error(request_id, exc.code, str(exc), exc.data) if "id" in request else None
+        except Exception as exc:  # protocol boundary must never emit a traceback
+            return _rpc_error(request_id, -32603, "internal server error", str(exc)) if "id" in request else None
+        return {"jsonrpc": "2.0", "id": request_id, "result": result} if "id" in request else None
+
+    def run(self, input_stream: IO[str] | None = None, output_stream: IO[str] | None = None) -> int:
+        input_stream = input_stream or sys.stdin
+        output_stream = output_stream or sys.stdout
+        for message, framed in _read_messages(input_stream):
+            try:
+                request = json.loads(message)
+            except (TypeError, json.JSONDecodeError) as exc:
+                response = _rpc_error(None, -32700, "parse error", str(exc))
+            else:
+                response = self.handle_request(request)
+            if response is not None:
+                _write_message(output_stream, response, framed=framed)
+        return 0
+
+
+def _rpc_error(request_id: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = _jsonable(data)
+    return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+
+def _read_messages(stream: IO[str]):
+    """Read newline-delimited MCP messages and Content-Length framed input."""
+
+    while True:
+        first = stream.readline()
+        if not first:
+            return
+        if first.lower().startswith("content-length:"):
+            try:
+                length = int(first.split(":", 1)[1].strip())
+            except ValueError:
+                yield first, True
+                continue
+            while True:
+                header = stream.readline()
+                if not header or header in ("\n", "\r\n"):
+                    break
+            yield stream.read(length), True
+        else:
+            yield first.strip(), False
+
+
+def _write_message(stream: IO[str], response: Mapping[str, Any], *, framed: bool) -> None:
+    payload = json.dumps(response, sort_keys=True, separators=(",", ":"))
+    if framed:
+        stream.write(f"Content-Length: {len(payload.encode('utf-8'))}\r\n\r\n{payload}")
+    else:
+        stream.write(payload + "\n")
+    stream.flush()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Start the local MCP server; command-line arguments are intentionally unused."""
+
+    parser = argparse.ArgumentParser(prog="doctor-ros-mcp", description="Local Doctor ROS MCP stdio server")
+    parser.parse_args(argv)
+    return MCPServer().run()
+
+
+__all__ = [
+    "MCPError",
+    "MCPServer",
+    "ServiceContainer",
+    "TOOL_NAMES",
+    "ToolDefinition",
+    "create_services",
+    "dispatch_tool",
+    "main",
+]
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -1,6 +1,8 @@
 from .analysis import AnalysisService
-from .protocols import BuildService, MigrationService
+from .migration import MigrationService
+from .build import BuildService, WorkspaceLayoutDetector, WorkspaceLayoutError, detect_workspace_layout
 from .setup import SetupService
+from .scope import ScopeStatusProvider
 from .staging import (
     StageCommitter,
     StageContextError,
@@ -12,8 +14,12 @@ from .staging import (
 __all__ = [
     "AnalysisService",
     "BuildService",
+    "WorkspaceLayoutDetector",
+    "WorkspaceLayoutError",
+    "detect_workspace_layout",
     "MigrationService",
     "SetupService",
+    "ScopeStatusProvider",
     "StageCommitter",
     "StageContextError",
     "StageContextLoader",

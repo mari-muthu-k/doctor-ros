@@ -15,7 +15,15 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
 ]
-dependencies = []
+dependencies = [
+  "PyYAML>=6.0",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+  "hypothesis>=6.100",
+]
 
 [project.urls]
 Repository = "https://github.com/mari-muthu-k/doctor-ros"
@@ -34,7 +42,7 @@ path = "src/doctor_ros/__about__.py"
 packages = ["src/doctor_ros"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"src/doctor_ros/data" = "doctor_ros/data"
+"src/doctor_ros/data/jazzy.Dockerfile" = "doctor_ros/data/jazzy.Dockerfile"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
