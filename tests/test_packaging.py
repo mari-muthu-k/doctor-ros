@@ -1,8 +1,12 @@
 from email.parser import Parser
 from pathlib import Path
 import tarfile
-import tomllib
 import zipfile
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
 
 import pytest
 
@@ -10,6 +14,23 @@ from doctor_ros import __version__
 from doctor_ros.resources import read_jazzy_dockerfile
 
 ROOT = Path(__file__).parents[1]
+EXPECTED_DEPENDENCIES = [
+    "PyYAML>=6.0",
+    "tree-sitter>=0.23",
+    "tree-sitter-cpp>=0.23",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+
+def _normalize_requirement(value: str) -> str:
+    return value.lower().replace(" ", "").replace('"', "'")
+
+
+def _requires_dist(metadata) -> list[str]:
+    return sorted(_normalize_requirement(value) for value in metadata.get_all("Requires-Dist"))
+
+
+_EXPECTED_REQUIRES_DIST = sorted(_normalize_requirement(value) for value in EXPECTED_DEPENDENCIES)
 
 
 def test_project_metadata_has_authoritative_version_and_exact_entry_points():
@@ -23,7 +44,7 @@ def test_project_metadata_has_authoritative_version_and_exact_entry_points():
         "doctor-ros": "doctor_ros.cli:main",
     }
     assert __version__ == "0.1.0.dev0"
-    assert project["dependencies"] == ["PyYAML>=6.0"]
+    assert project["dependencies"] == EXPECTED_DEPENDENCIES
     assert metadata["tool"]["hatch"]["version"]["path"] == "src/doctor_ros/__about__.py"
     assert metadata["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"] == {
         "src/doctor_ros/data/jazzy.Dockerfile": "doctor_ros/data/jazzy.Dockerfile"
@@ -65,7 +86,7 @@ def test_built_artifacts_preserve_metadata_and_exact_entry_points():
         assert metadata["Name"] == "doctor-ros-mcp"
         assert metadata["Version"] == __version__
         assert metadata["Requires-Python"] == ">=3.10"
-        assert [value.lower() for value in metadata.get_all("Requires-Dist")] == ["pyyaml>=6.0"]
+        assert _requires_dist(metadata) == _EXPECTED_REQUIRES_DIST
         assert entry_points == (
             "[console_scripts]\n"
             "doctor-ros = doctor_ros.cli:main\n"
@@ -79,4 +100,4 @@ def test_built_artifacts_preserve_metadata_and_exact_entry_points():
         assert metadata["Name"] == "doctor-ros-mcp"
         assert metadata["Version"] == __version__
         assert metadata["Requires-Python"] == ">=3.10"
-        assert [value.lower() for value in metadata.get_all("Requires-Dist")] == ["pyyaml>=6.0"]
+        assert _requires_dist(metadata) == _EXPECTED_REQUIRES_DIST

@@ -71,13 +71,19 @@ class _CliContainerRuntime:
         output_mode: Literal["external_volume", "gitignored_paths"],
     ) -> list[str]:
         host_root = Path(workspace_mount or layout.source_root).resolve()
+        # The source is mounted read-only at /ws/src (catkin workspace) or
+        # /ws/src/<package> (single package).  The writable output mounts are
+        # siblings under /ws, never nested inside the read-only mount, so the
+        # runtime can create their mount points.
         if layout.kind == "catkin_workspace":
-            source_target = "/ws"
+            source_host = host_root / "src"
+            source_target = "/ws/src"
         else:
+            source_host = host_root
             source_target = layout.container_source_path
         arguments = [
             "--mount",
-            f"type=bind,src={host_root},dst={source_target},readonly",
+            f"type=bind,src={source_host},dst={source_target},readonly",
         ]
         output_targets = ("build", "install", "log")
         for output in output_targets:
@@ -88,29 +94,17 @@ class _CliContainerRuntime:
                 ))
             else:
                 output_path = host_root / output
+                # A bind mount source must exist; these paths are verified
+                # gitignored build outputs, not migration artifacts.
+                output_path.mkdir(parents=True, exist_ok=True)
                 arguments.extend((
                     "--mount",
                     f"type=bind,src={output_path},dst=/ws/{output}",
                 ))
         return arguments
 
-    def _run_build_step(
-        self,
-        image: str,
-        layout: WorkspaceLayout,
-        env: Mapping[str, str],
-        command: str,
-        *,
-        workspace_mount: Path | None,
-        output_mode: Literal["external_volume", "gitignored_paths"],
-        timeout: float | None,
-    ) -> ProcessResult:
-        arguments: list[str] = ["run", "--rm"]
-        arguments.extend(self._mount_arguments(layout, workspace_mount, output_mode))
-        for key, value in sorted(env.items()):
-            arguments.extend(("--env", f"{key}={value}"))
-        arguments.extend((image, "bash", "-lc", command))
-        return self._run(arguments, timeout=timeout)
+    def _exec(self, container: str, command: str, *, timeout: float | None) -> ProcessResult:
+        return self._run(("exec", container, "bash", "-lc", command), timeout=timeout)
 
     def run_build(
         self,
@@ -122,32 +116,45 @@ class _CliContainerRuntime:
         output_mode: Literal["external_volume", "gitignored_paths"] = "external_volume",
         timeout: float | None = None,
     ) -> tuple[ProcessResult, ProcessResult]:
-        rosdep = self._run_build_step(
-            image,
-            layout,
-            env,
-            "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y",
-            workspace_mount=workspace_mount,
-            output_mode=output_mode,
-            timeout=timeout,
-        )
-        if not rosdep.succeeded:
-            return rosdep, ProcessResult(
-                executable=self.name,
-                argv=(),
-                stderr="colcon skipped because rosdep failed",
-                exit_code=None,
+        """Run rosdep then colcon inside one container.
+
+        The packages ``rosdep install`` adds must still exist when ``colcon
+        build`` runs, so both steps execute in the same long-lived container,
+        which is always removed afterwards.  A container that cannot start is
+        an infrastructure failure and raises instead of looking like rosdep.
+        """
+        arguments: list[str] = ["run", "--detach", "--rm", "--workdir", "/ws"]
+        arguments.extend(self._mount_arguments(layout, workspace_mount, output_mode))
+        for key, value in sorted(env.items()):
+            arguments.extend(("--env", f"{key}={value}"))
+        arguments.extend((image, "sleep", "infinity"))
+        started = self._run(arguments, timeout=timeout)
+        container = started.stdout.strip().splitlines()[-1].strip() if started.stdout.strip() else ""
+        if not started.succeeded or not container:
+            raise RuntimeError(
+                f"build container could not be started: {started.stderr.strip() or started.stdout.strip() or 'no container id returned'}"
             )
-        colcon = self._run_build_step(
-            image,
-            layout,
-            env,
-            "source /opt/ros/jazzy/setup.bash && colcon build",
-            workspace_mount=workspace_mount,
-            output_mode=output_mode,
-            timeout=timeout,
-        )
-        return rosdep, colcon
+        try:
+            rosdep = self._exec(
+                container,
+                "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y",
+                timeout=timeout,
+            )
+            if not rosdep.succeeded:
+                return rosdep, ProcessResult(
+                    executable=self.name,
+                    argv=(),
+                    stderr="colcon skipped because rosdep failed",
+                    exit_code=None,
+                )
+            colcon = self._exec(
+                container,
+                "source /opt/ros/jazzy/setup.bash && colcon build",
+                timeout=timeout,
+            )
+            return rosdep, colcon
+        finally:
+            self._run(("rm", "--force", container), timeout=60)
 
 
 class DockerRuntime(_CliContainerRuntime):

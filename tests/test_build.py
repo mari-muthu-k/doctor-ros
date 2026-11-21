@@ -167,19 +167,33 @@ def test_default_resource_is_read_without_repository_relative_lookup():
     assert "rosdep update" in read_jazzy_dockerfile()
 
 
-def test_docker_runtime_keeps_mount_values_and_container_commands_as_separate_argv(tmp_path):
+class ContainerRecordingRunner:
+    """Process fake for the real Docker/Podman adapters.
+
+    ``run --detach`` prints a container id like the real CLIs; every other
+    command succeeds unless its bash command contains ``fail_on``.
+    """
+
+    def __init__(self, *, start_exit: int = 0, fail_on: str | None = None):
+        self.calls = []
+        self.start_exit = start_exit
+        self.fail_on = fail_on
+
+    def run(self, argv, **kwargs):
+        argv = tuple(argv)
+        self.calls.append((argv, kwargs))
+        if argv[1] == "run":
+            stdout = "c0ffee\n" if self.start_exit == 0 else ""
+            return ProcessResult(argv[0], argv[1:], self.start_exit, stdout=stdout, stderr="" if self.start_exit == 0 else "mount failed")
+        exit_code = 1 if self.fail_on and self.fail_on in argv[-1] else 0
+        return ProcessResult(argv[0], argv[1:], exit_code, duration_seconds=0.01)
+
+
+def test_docker_runtime_runs_rosdep_and_colcon_in_one_container(tmp_path):
     from doctor_ros.ports.containers import DockerRuntime
 
-    class RecordingRunner:
-        def __init__(self):
-            self.calls = []
-
-        def run(self, argv, **kwargs):
-            self.calls.append((tuple(argv), kwargs))
-            return ProcessResult(argv[0], tuple(argv[1:]), 0, duration_seconds=0.01)
-
     package(tmp_path)
-    runner = RecordingRunner()
+    runner = ContainerRecordingRunner()
     runtime = DockerRuntime(runner)
     layout = WorkspaceLayoutDetector(tmp_path).detect(tmp_path)
     rosdep, colcon = runtime.run_build(
@@ -187,33 +201,52 @@ def test_docker_runtime_keeps_mount_values_and_container_commands_as_separate_ar
         workspace_mount=tmp_path, output_mode="external_volume", timeout=12,
     )
     assert rosdep.succeeded and colcon.succeeded
-    assert len(runner.calls) == 2
-    first_argv = runner.calls[0][0]
-    assert first_argv[0:3] == ("docker", "run", "--rm")
-    assert any("readonly" in value and str(tmp_path) in value for value in first_argv)
-    assert "--env" in first_argv
-    assert "BUILD_PROFILE=test" in first_argv
-    assert first_argv[-2:] == ("bash", "-lc") or first_argv[-3] == "bash"
-    assert "rosdep install --from-paths src --ignore-src -y" in first_argv[-1]
-    assert str(tmp_path) not in first_argv[-1]
-    second_argv = runner.calls[1][0]
-    assert "colcon build" in second_argv[-1]
-    assert str(tmp_path) not in second_argv[-1]
+    commands = [call[0] for call in runner.calls]
+    # One long-lived container: start, rosdep, colcon, then always remove it,
+    # so packages installed by rosdep still exist when colcon runs.
+    assert [command[1] for command in commands] == ["run", "exec", "exec", "rm"]
+    start = commands[0]
+    assert start[0:4] == ("docker", "run", "--detach", "--rm")
+    assert start[-3:] == ("custom:jazzy", "sleep", "infinity")
+    assert any("readonly" in value and str(tmp_path) in value for value in start)
+    assert "BUILD_PROFILE=test" in start
+    assert commands[1][:5] == ("docker", "exec", "c0ffee", "bash", "-lc")
+    assert "rosdep install --from-paths src --ignore-src -y" in commands[1][-1]
+    assert "colcon build" in commands[2][-1]
+    assert commands[3] == ("docker", "rm", "--force", "c0ffee")
+    assert all(str(tmp_path) not in command[-1] for command in commands[1:3])
+
+
+def test_rosdep_failure_skips_colcon_and_still_removes_the_container(tmp_path):
+    from doctor_ros.ports.containers import DockerRuntime
+
+    package(tmp_path)
+    runner = ContainerRecordingRunner(fail_on="rosdep install")
+    rosdep, colcon = DockerRuntime(runner).run_build(
+        "custom:jazzy", WorkspaceLayoutDetector(tmp_path).detect(tmp_path), {}, workspace_mount=tmp_path,
+    )
+    assert not rosdep.succeeded
+    assert colcon.exit_code is None and "skipped" in colcon.stderr
+    assert [call[0][1] for call in runner.calls] == ["run", "exec", "rm"]
+
+
+def test_container_that_cannot_start_is_an_infrastructure_error(tmp_path):
+    from doctor_ros.ports.containers import DockerRuntime
+
+    package(tmp_path)
+    runner = ContainerRecordingRunner(start_exit=125)
+    with pytest.raises(RuntimeError, match="could not be started: mount failed"):
+        DockerRuntime(runner).run_build(
+            "custom:jazzy", WorkspaceLayoutDetector(tmp_path).detect(tmp_path), {}, workspace_mount=tmp_path,
+        )
+    assert [call[0][1] for call in runner.calls] == ["run"]
 
 
 def test_podman_runtime_uses_podman_for_all_container_argv(tmp_path):
     from doctor_ros.ports.containers import PodmanRuntime
 
-    class RecordingRunner:
-        def __init__(self):
-            self.calls = []
-
-        def run(self, argv, **kwargs):
-            self.calls.append((tuple(argv), kwargs))
-            return ProcessResult(argv[0], tuple(argv[1:]), 0)
-
     package(tmp_path)
-    runner = RecordingRunner()
+    runner = ContainerRecordingRunner()
     runtime = PodmanRuntime(runner)
     layout = WorkspaceLayoutDetector(tmp_path).detect(tmp_path)
     assert runtime.pull_or_verify("custom:jazzy").succeeded
@@ -227,16 +260,8 @@ def test_podman_runtime_uses_podman_for_all_container_argv(tmp_path):
 def test_single_package_mount_targets_standard_container_source_and_gitignored_outputs(tmp_path):
     from doctor_ros.ports.containers import DockerRuntime
 
-    class RecordingRunner:
-        def __init__(self):
-            self.calls = []
-
-        def run(self, argv, **kwargs):
-            self.calls.append(tuple(argv))
-            return ProcessResult(argv[0], tuple(argv[1:]), 0)
-
     package(tmp_path, "medical_bot")
-    runner = RecordingRunner()
+    runner = ContainerRecordingRunner()
     runtime = DockerRuntime(runner)
     layout = WorkspaceLayoutDetector(tmp_path).detect(tmp_path)
     runtime.run_build(
@@ -247,12 +272,32 @@ def test_single_package_mount_targets_standard_container_source_and_gitignored_o
         output_mode="gitignored_paths",
     )
 
-    argv = runner.calls[0]
+    argv = runner.calls[0][0]
     mounts = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "--mount"]
     assert any("dst=/ws/src/medical_bot" in mount and "readonly" in mount for mount in mounts)
     assert any(f"src={tmp_path / 'build'}" in mount and "dst=/ws/build" in mount for mount in mounts)
     assert any(f"src={tmp_path / 'install'}" in mount and "dst=/ws/install" in mount for mount in mounts)
     assert any(f"src={tmp_path / 'log'}" in mount and "dst=/ws/log" in mount for mount in mounts)
+    # Bind-mount sources must exist before the runtime is asked to mount them.
+    assert all((tmp_path / output).is_dir() for output in ("build", "install", "log"))
+
+
+def test_catkin_workspace_source_is_mounted_beside_the_writable_outputs(tmp_path):
+    from doctor_ros.ports.containers import DockerRuntime
+
+    (tmp_path / "src" / "robot_a").mkdir(parents=True)
+    package(tmp_path / "src" / "robot_a", "robot_a")
+    runner = ContainerRecordingRunner()
+    layout = WorkspaceLayoutDetector(tmp_path).detect(tmp_path)
+    DockerRuntime(runner).run_build("custom:jazzy", layout, {}, workspace_mount=tmp_path)
+
+    argv = runner.calls[0][0]
+    mounts = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "--mount"]
+    # The read-only source must not be /ws itself: the writable /ws/build,
+    # /ws/install and /ws/log mount points cannot be created inside it.
+    assert f"type=bind,src={tmp_path / 'src'},dst=/ws/src,readonly" in mounts
+    assert not any("dst=/ws," in mount or mount.endswith("dst=/ws") for mount in mounts)
+    assert any("dst=/ws/build" in mount for mount in mounts)
 
 
 def test_default_image_inspection_timeout_is_diagnostic_and_does_not_build(tmp_path):

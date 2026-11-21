@@ -167,28 +167,30 @@ def test_complete_fixture_flow_is_branch_safe_deterministic_and_mcp_callable(tmp
 
     python_source = (root / "src/python_fleet_bot/scripts/fleet_navigation.py").read_text()
     cpp_source = (root / "src/cpp_fleet_bot/src/fleet_listener.cpp").read_text()
-    assert "import rclpy" in python_source
-    cpp_parser_unavailable = any(
-        item["code"] == "cpp_parser_unavailable" for item in migrate_output["diagnostics"]
-    )
-    if cpp_parser_unavailable:
-        # This environment lacks the optional tree-sitter-cpp dependency. The
-        # service must preserve C++ byte-for-byte and report the complete gap.
-        assert migrate_output["outcome"] == "incomplete"
-        assert (root / "src/cpp_fleet_bot/src/fleet_listener.cpp").read_text() == next(
-            content.decode() for relative, content in source_files.items()
-            if relative == "src/cpp_fleet_bot/src/fleet_listener.cpp"
-        )
-    else:
-        assert "#include <rclcpp/rclcpp.hpp>" in cpp_source
+    assert "class FleetNavigation(Node):" in python_source
+    assert "super().__init__('fleet_navigation')" in python_source
+    # tree-sitter-cpp is a required dependency, so C++ is always parsed.
+    assert not any(item["code"] == "cpp_parser_unavailable" for item in migrate_output["diagnostics"])
+    assert "#include <rclcpp/rclcpp.hpp>" in cpp_source
+    assert "cpp_fleet_bot::msg::RobotStatus status;" in cpp_source
+    # Node-structure changes are left for a human/Kiro, so migration is incomplete.
+    assert migrate_output["outcome"] == "incomplete"
     assert '<package format="3">' in (root / "src/python_fleet_bot/package.xml").read_text()
-    assert "ament_cmake" in (root / "src/cpp_fleet_bot/CMakeLists.txt").read_text()
-    launch_source = (root / "src/python_fleet_bot/launch/fleet_robot.launch").read_text()
-    assert 'namespace="$(var robot_namespace)"' in launch_source
-    assert 'from="$(var config_file)"' in launch_source
-    assert any(item["rule_id"].startswith("interfaces.") for item in migrate_output["data"]["applications"])
+    cmake = (root / "src/cpp_fleet_bot/CMakeLists.txt").read_text()
+    assert "rosidl_generate_interfaces(${PROJECT_NAME}" in cmake and "catkin" not in cmake
+    # Group-level <rosparam load> has no deterministic ROS 2 form: preserved.
+    launch_relative = "src/python_fleet_bot/launch/fleet_robot.launch"
+    assert (root / launch_relative).read_bytes() == source_files[launch_relative]
+    applications = migrate_output["data"]["applications"]
+    interface_records = [item for item in applications if item["rule_id"] == "interfaces.rosidl"]
+    assert interface_records and all(item["status"] == "unchanged" for item in interface_records)
+    # A record only says "changed" when the file's bytes actually changed.
+    for item in applications:
+        if item["status"] == "changed":
+            assert (root / item["source_path"]).read_bytes() != source_files[item["source_path"]], item
     assert migrate_output["data"]["applied_rule_ids"] == sorted(migrate_output["data"]["applied_rule_ids"])
-    assert migrate_output["data"]["todos"]
+    todo_paths = {todo["source_path"] for todo in migrate_output["data"]["todos"]}
+    assert {"src/cpp_fleet_bot/src/fleet_listener.cpp", "src/python_fleet_bot/scripts/fleet_navigation.py", launch_relative} <= todo_paths
     assert all({"rule_id", "source_path", "reason"} <= set(todo) for todo in migrate_output["data"]["todos"])
 
     # Build from main again. The fake runtime still exercises the real image,

@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   package:
@@ -47,6 +46,27 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           test "$tag" = "$version"
 
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+
+  publish:
+    # Only this job can mint the PyPI OIDC token; tests and builds above run
+    # without it. The `pypi` environment must match the trusted publisher.
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+
       - name: Publish to PyPI with trusted publishing
-        if: startsWith(github.ref, 'refs/tags/')
         uses: pypa/gh-action-pypi-publish@release/v1

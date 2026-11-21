@@ -38,6 +38,32 @@ def _xml_text(root: ET.Element) -> str:
     return ET.tostring(root, encoding="unicode", short_empty_elements=True) + "\n"
 
 
+# ROS 1 package -> ROS 2 package.  ``None`` means the package has no ROS 2
+# counterpart because its role moved elsewhere (catkin, message generation,
+# the parameter server).  ``actionlib`` depends on the client language.
+_ROS2_DEPENDENCIES: dict[str, str | None] = {
+    "catkin": None,
+    "message_generation": None,
+    "message_runtime": None,
+    "rosparam": None,
+    "roscpp": "rclcpp",
+    "rospy": "rclpy",
+    "tf": "tf2_ros",
+    "roslaunch": "ros2launch",
+    "actionlib_msgs": "action_msgs",
+    "move_base_msgs": "nav2_msgs",
+}
+_DEPENDENCY_TAGS = frozenset({"build_depend", "build_export_depend", "exec_depend", "depend", "test_depend"})
+_PACKAGE_HEAD_TAGS = ("name", "version", "description", "maintainer", "license", "url", "author")
+
+
+def _ros2_dependency(name: str, uses_cpp: bool) -> str | None:
+    if name == "actionlib":
+        # rclpy ships action clients; rclcpp needs rclcpp_action.
+        return "rclcpp_action" if uses_cpp else None
+    return _ROS2_DEPENDENCIES.get(name, name)
+
+
 def _package_transform(source_path: str, source: str, package_name: str | None = None) -> StructuredRuleResult:
     try:
         root = ET.fromstring(source)
@@ -45,11 +71,7 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
         return _result(_PACKAGE_ID, source_path, source, source, f"package.xml parser failure: {exc}")
     if root.tag.rsplit("}", 1)[-1] != "package":
         return _result(_PACKAGE_ID, source_path, source, source, "package metadata root is not <package>")
-    known = {
-        "name", "version", "description", "maintainer", "license", "url", "author",
-        "buildtool_depend", "build_depend", "build_export_depend", "exec_depend", "depend",
-        "export",
-    }
+    known = {*_PACKAGE_HEAD_TAGS, "buildtool_depend", *_DEPENDENCY_TAGS, "member_of_group", "export"}
     unknown = [child.tag.rsplit("}", 1)[-1] for child in root if child.tag.rsplit("}", 1)[-1] not in known]
     if unknown:
         return _result(_PACKAGE_ID, source_path, source, source, f"unsupported package.xml elements: {', '.join(sorted(set(unknown)))}")
@@ -58,43 +80,53 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
     if old_format == "3" and not has_ros1_buildtool:
         return _result(_PACKAGE_ID, source_path, source, source)
 
-    root.attrib["format"] = "3"
     children = list(root)
+    exports = [child for child in children if child.tag.rsplit("}", 1)[-1] == "export"]
+    if any(item.tag.rsplit("}", 1)[-1] == "build_type" for export in exports for item in export):
+        return _result(_PACKAGE_ID, source_path, source, source, "package.xml already declares an export build_type; choose the ROS 2 build type manually")
+    ros1_dependencies = [
+        (child.text or "").strip()
+        for child in children
+        if child.tag.rsplit("}", 1)[-1] in _DEPENDENCY_TAGS and (child.text or "").strip()
+    ]
+    test_dependencies = {
+        (child.text or "").strip()
+        for child in children
+        if child.tag.rsplit("}", 1)[-1] == "test_depend"
+    }
+    uses_cpp = "roscpp" in ros1_dependencies
+    generates_interfaces = "message_generation" in ros1_dependencies or "message_runtime" in ros1_dependencies
     dependencies: list[str] = []
-    seen: set[str] = set()
-    first_dependency_index: int | None = None
-    for index, child in enumerate(children):
-        tag = child.tag.rsplit("}", 1)[-1]
-        value = (child.text or "").strip()
-        if tag in {"build_depend", "build_export_depend", "exec_depend", "depend"}:
-            if first_dependency_index is None:
-                first_dependency_index = index
-            if value and value not in seen:
-                seen.add(value)
-                dependencies.append(value)
-        elif tag == "buildtool_depend" and value == "catkin":
-            child.text = "ament_cmake"
-    if dependencies:
-        replacement = ET.Element("depend")
-        replacement.text = dependencies[0]
-        replacement_nodes = [replacement] + [ET.Element("depend") for _ in dependencies[1:]]
-        for node, value in zip(replacement_nodes, dependencies):
-            node.text = value
-        first = first_dependency_index if first_dependency_index is not None else len(children)
-        rebuilt: list[ET.Element] = []
-        inserted = False
-        for index, child in enumerate(children):
-            tag = child.tag.rsplit("}", 1)[-1]
-            if tag in {"build_depend", "build_export_depend", "exec_depend", "depend"}:
-                if not inserted:
-                    rebuilt.extend(replacement_nodes)
-                    inserted = True
-                continue
-            rebuilt.append(child)
-        if not inserted:
-            rebuilt.extend(replacement_nodes)
-        root[:] = rebuilt
-    return _result(_PACKAGE_ID, source_path, source, _xml_text(root))
+    for name in ros1_dependencies:
+        if name in test_dependencies:
+            continue
+        mapped = _ros2_dependency(name, uses_cpp)
+        if mapped is not None and mapped not in dependencies:
+            dependencies.append(mapped)
+
+    def element(tag: str, text: str | None = None) -> ET.Element:
+        node = ET.Element(tag)
+        node.text = text
+        return node
+
+    rebuilt: list[ET.Element] = [child for child in children if child.tag.rsplit("}", 1)[-1] in _PACKAGE_HEAD_TAGS]
+    rebuilt.append(element("buildtool_depend", "ament_cmake"))
+    if generates_interfaces:
+        rebuilt.append(element("buildtool_depend", "rosidl_default_generators"))
+    rebuilt.extend(element("depend", name) for name in dependencies)
+    for name in sorted(test_dependencies):
+        mapped = _ros2_dependency(name, uses_cpp)
+        if mapped is not None:
+            rebuilt.append(element("test_depend", mapped))
+    if generates_interfaces:
+        rebuilt.append(element("exec_depend", "rosidl_default_runtime"))
+        rebuilt.append(element("member_of_group", "rosidl_interface_packages"))
+    export = exports[0] if exports else element("export")
+    export.append(element("build_type", "ament_cmake"))
+    rebuilt.append(export)
+    root[:] = rebuilt
+    root.attrib["format"] = "3"
+    return _result(_PACKAGE_ID, source_path, source, '<?xml version="1.0"?>\n' + _xml_text(root))
 
 
 def _balanced_command(text: str, name: str) -> tuple[str, list[str]] | None:
@@ -121,6 +153,29 @@ def _balanced_command(text: str, name: str) -> tuple[str, list[str]] | None:
     return text[start:end], [token.strip('"') for token in tokens]
 
 
+_CATKIN_DESTINATIONS = {
+    "${CATKIN_PACKAGE_BIN_DESTINATION}": "lib/${PROJECT_NAME}",
+    "${CATKIN_PACKAGE_LIB_DESTINATION}": "lib",
+    "${CATKIN_PACKAGE_SHARE_DESTINATION}": "share/${PROJECT_NAME}",
+    "${CATKIN_PACKAGE_INCLUDE_DESTINATION}": "include/${PROJECT_NAME}",
+    "${CATKIN_GLOBAL_BIN_DESTINATION}": "bin",
+    "${CATKIN_GLOBAL_LIB_DESTINATION}": "lib",
+    "${CATKIN_GLOBAL_INCLUDE_DESTINATION}": "include",
+    "${CATKIN_GLOBAL_SHARE_DESTINATION}": "share",
+}
+_CATKIN_TARGET_VARIABLES = frozenset({"${catkin_LIBRARIES}", "${catkin_EXPORTED_TARGETS}", "${${PROJECT_NAME}_EXPORTED_TARGETS}", "${PROJECT_NAME}_generate_messages_cpp"})
+_INTERFACE_COMMANDS = {"add_message_files": "msg", "add_service_files": "srv", "add_action_files": "action"}
+
+
+def _replace_command(text: str, command: str, replacement: str) -> str:
+    """Replace one command; an empty replacement also removes its line break."""
+    start = text.find(command)
+    end = start + len(command)
+    if not replacement and text[end:end + 1] == "\n":
+        end += 1
+    return text[:start] + replacement + text[end:]
+
+
 def _cmake_transform(source_path: str, source: str, package_name: str | None = None) -> StructuredRuleResult:
     if "ament_cmake" in source and re.search(r"(?m)^\s*ament_package\s*\(", source):
         return _result(_CMAKE_ID, source_path, source, source)
@@ -133,42 +188,121 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
     find = _balanced_command(output, "find_package")
     if not find or not find[1] or find[1][0] != "catkin":
         return _result(_CMAKE_ID, source_path, source, source, "catkin metadata could not be parsed structurally")
+    if _balanced_command(output, "catkin_python_setup") is not None:
+        return _result(_CMAKE_ID, source_path, source, source, "catkin_python_setup() needs a decision: install the module with ament_python_install_package (it can collide with generated interfaces) or split an ament_python package")
+
     _, tokens = find
     components = tokens[tokens.index("COMPONENTS") + 1 :] if "COMPONENTS" in tokens else []
-    replacement = "find_package(ament_cmake REQUIRED)"
+    uses_cpp = "roscpp" in components
+    dependencies: list[str] = []
     for component in components:
-        if component in {"catkin", "message_generation", "message_runtime"}:
-            continue
-        replacement += f"\nfind_package({component} REQUIRED)"
-    output = output.replace(find[0], replacement, 1)
+        mapped = _ros2_dependency(component, uses_cpp)
+        if mapped is not None and mapped not in dependencies:
+            dependencies.append(mapped)
+
+    # Interface generation: add_*_files + generate_messages -> one
+    # rosidl_generate_interfaces call at the first add_*_files position.
+    interface_files: list[str] = []
+    first_interface_command: str | None = None
+    for command_name, directory in _INTERFACE_COMMANDS.items():
+        while (command := _balanced_command(output, command_name)) is not None:
+            command_text, command_tokens = command
+            if "DIRECTORY" in command_tokens or "FILES" not in command_tokens:
+                return _result(_CMAKE_ID, source_path, source, source, f"{command_name} uses a custom DIRECTORY or no FILES list")
+            interface_files.extend(f"{directory}/{name}" for name in command_tokens[command_tokens.index("FILES") + 1 :])
+            if first_interface_command is None:
+                first_interface_command = "\x00ROSIDL\x00"
+                output = _replace_command(output, command_text, first_interface_command)
+            else:
+                output = _replace_command(output, command_text, "")
+    interface_dependencies: list[str] = []
+    generate = _balanced_command(output, "generate_messages")
+    if generate is not None:
+        generate_tokens = generate[1]
+        if "DEPENDENCIES" in generate_tokens:
+            for name in generate_tokens[generate_tokens.index("DEPENDENCIES") + 1 :]:
+                mapped = _ros2_dependency(name, uses_cpp)
+                if mapped is not None and mapped not in interface_dependencies:
+                    interface_dependencies.append(mapped)
+        output = _replace_command(output, generate[0], "")
+    has_interfaces = bool(interface_files)
+
+    find_lines = ["find_package(ament_cmake REQUIRED)"]
+    find_lines.extend(f"find_package({name} REQUIRED)" for name in dependencies)
+    if has_interfaces:
+        find_lines.append("find_package(rosidl_default_generators REQUIRED)")
+    output = _replace_command(output, find[0], "\n".join(find_lines))
+
+    targets: list[str] = []
+    for command_name in ("add_executable", "add_library"):
+        search_from = 0
+        while True:
+            match = re.compile(rf"(?m)^\s*{command_name}\s*\(\s*([A-Za-z0-9_${{}}.-]+)").search(output, search_from)
+            if match is None:
+                break
+            targets.append(match.group(1))
+            search_from = match.end()
+    if has_interfaces:
+        block = ["rosidl_generate_interfaces(${PROJECT_NAME}"]
+        block.extend(f'  "{name}"' for name in interface_files)
+        if interface_dependencies:
+            block.append("  DEPENDENCIES " + " ".join(interface_dependencies))
+        block.append(")")
+        if uses_cpp and targets:
+            block.append("rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)")
+        output = output.replace("\x00ROSIDL\x00", "\n".join(block), 1)
 
     catkin_package = _balanced_command(output, "catkin_package")
     if catkin_package:
-        tokens = catkin_package[1]
-        deps = [token for token in tokens if token not in {"CATKIN_DEPENDS", "DEPENDS", "INCLUDE_DIRS", "LIBRARIES"} and not token.startswith("${")]
-        # Keep only dependency values following CATKIN_DEPENDS when present.
-        if "CATKIN_DEPENDS" in tokens:
-            start = tokens.index("CATKIN_DEPENDS") + 1
-            stop = next((i for i in range(start, len(tokens)) if tokens[i] in {"DEPENDS", "INCLUDE_DIRS", "LIBRARIES"}), len(tokens))
-            deps = tokens[start:stop]
-        replacement = "ament_export_dependencies(" + " ".join(deps) + ")" if deps else "ament_export_dependencies()"
-        output = output.replace(catkin_package[0], replacement, 1)
+        package_tokens = catkin_package[1]
+        if "LIBRARIES" in package_tokens or "INCLUDE_DIRS" in package_tokens or "DEPENDS" in package_tokens:
+            return _result(_CMAKE_ID, source_path, source, source, "catkin_package exports libraries, include directories or system dependencies; choose ament_export_targets/ament_export_include_directories manually")
+        exported: list[str] = []
+        if "CATKIN_DEPENDS" in package_tokens:
+            for name in package_tokens[package_tokens.index("CATKIN_DEPENDS") + 1 :]:
+                mapped = "rosidl_default_runtime" if name == "message_runtime" else _ros2_dependency(name, uses_cpp)
+                if mapped is not None and mapped not in exported:
+                    exported.append(mapped)
+        replacement = f"ament_export_dependencies({' '.join(exported)})" if exported else ""
+        output = _replace_command(output, catkin_package[0], replacement)
 
-    output = output.replace("${catkin_INCLUDE_DIRS}", "${ament_INCLUDE_DIRS}")
-    output = output.replace("${catkin_EXPORTED_TARGETS}", "${ament_EXPORTED_TARGETS}")
-    output = output.replace("${catkin_LIBRARIES}", "${ament_LIBRARIES}")
-    if "catkin_install_python" in output:
-        command = _balanced_command(output, "catkin_install_python")
-        if command:
-            tokens = command[1]
-            if "PROGRAMS" in tokens and "DESTINATION" in tokens:
-                start = tokens.index("PROGRAMS") + 1
-                stop = tokens.index("DESTINATION")
-                programs = " ".join(tokens[start:stop])
-                output = output.replace(command[0], f"install(PROGRAMS {programs} DESTINATION lib/{package_name or '${PROJECT_NAME}'})", 1)
+    include = _balanced_command(output, "include_directories")
+    if include is not None and "${catkin_INCLUDE_DIRS}" in include[0]:
+        kept = [token for token in include[1] if token != "${catkin_INCLUDE_DIRS}"]
+        output = _replace_command(output, include[0], f"include_directories({' '.join(kept)})" if kept else "")
+
+    cpp_dependencies = [name for name in dependencies if name not in {"rclpy", "rosidl_default_generators"}]
+    for target in targets:
+        add_dependencies = _balanced_command(output, "add_dependencies")
+        while add_dependencies is not None and add_dependencies[1][:1] == [target]:
+            kept = [token for token in add_dependencies[1][1:] if token not in _CATKIN_TARGET_VARIABLES]
+            output = _replace_command(output, add_dependencies[0], f"add_dependencies({target} {' '.join(kept)})" if kept else "")
+            add_dependencies = None
+        link = _balanced_command(output, "target_link_libraries")
+        while link is not None and link[1][:1] == [target] and any(token in _CATKIN_TARGET_VARIABLES for token in link[1]):
+            kept = [token for token in link[1][1:] if token not in _CATKIN_TARGET_VARIABLES]
+            lines = []
+            if kept:
+                lines.append(f"target_link_libraries({target} {' '.join(kept)})")
+            if cpp_dependencies:
+                lines.append(f"ament_target_dependencies({target} {' '.join(cpp_dependencies)})")
+            if has_interfaces and uses_cpp:
+                lines.append(f'target_link_libraries({target} "${{cpp_typesupport_target}}")')
+            output = _replace_command(output, link[0], "\n".join(lines))
+            link = None
+
+    install_python = _balanced_command(output, "catkin_install_python")
+    if install_python is not None:
+        python_tokens = install_python[1]
+        if "PROGRAMS" in python_tokens and "DESTINATION" in python_tokens:
+            programs = " ".join(python_tokens[python_tokens.index("PROGRAMS") + 1 : python_tokens.index("DESTINATION")])
+            output = _replace_command(output, install_python[0], f"install(PROGRAMS {programs} DESTINATION lib/${{PROJECT_NAME}})")
+    for variable, destination in _CATKIN_DESTINATIONS.items():
+        output = output.replace(variable, destination)
+
     if "ament_package(" not in output:
         output = output.rstrip() + "\n\nament_package()\n"
-    if "catkin" in output:
+    if "catkin" in output.lower() or "\x00" in output:
         return _result(_CMAKE_ID, source_path, source, source, "unsupported catkin construct remains after deterministic conversion")
     return _result(_CMAKE_ID, source_path, source, output)
 
@@ -190,21 +324,24 @@ def _setup_transform(source_path: str, source: str, package_name: str | None = N
         return _result(_PYTHON_ID, source_path, source, source)
     if not has_generator or not has_setup:
         return _result(_PYTHON_ID, source_path, source, source, "setup.py uses an unsupported packaging shape")
-    inferred_name = package_name
-    packages: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "generate_distutils_setup":
-            for keyword in node.keywords:
-                if keyword.arg == "packages" and isinstance(keyword.value, (ast.List, ast.Tuple)):
-                    packages = [item.value for item in keyword.value.elts if isinstance(item, ast.Constant) and isinstance(item.value, str)]
-                    if packages and inferred_name is None:
-                        inferred_name = packages[0].split(".", 1)[0]
-    if not inferred_name:
-        return _result(_PYTHON_ID, source_path, source, source, "package name is not statically declared")
-    package_list = packages or [inferred_name]
-    package_literals = ", ".join(repr(value) for value in package_list)
-    converted = f'''from setuptools import setup\n\npackage_name = {inferred_name!r}\n\nsetup(\n    name=package_name,\n    version='0.1.0',\n    packages=[{package_literals}],\n    data_files=[\n        ('share/ament_index/resource_index/packages', ['resource/' + package_name]),\n        ('share/' + package_name, ['package.xml']),\n    ],\n    install_requires=['setuptools'],\n    zip_safe=True,\n)\n'''
-    return _result(_PYTHON_ID, source_path, source, converted)
+    # A catkin setup.py always sits next to a catkin CMakeLists.txt, which this
+    # migration converts to ament_cmake.  An ament_cmake package does not run
+    # setup.py, and rewriting it as ament_python would give the package two
+    # conflicting build types.  Installing the module is a human decision.
+    return _result(
+        _PYTHON_ID, source_path, source, source,
+        "catkin_pkg setup.py is not used by the ament_cmake package produced from CMakeLists.txt; "
+        "delete it, or install the Python module with ament_python_install_package "
+        "(it must not share the name of the package's generated interfaces)",
+    )
+
+
+# ROS 1 builtin field types renamed in ROS 2 interface definitions.
+_ROS2_FIELD_TYPES = {
+    "Header": "std_msgs/Header",
+    "time": "builtin_interfaces/Time",
+    "duration": "builtin_interfaces/Duration",
+}
 
 
 def _interface_transform(source_path: str, source: str, package_name: str | None = None) -> StructuredRuleResult:
@@ -217,24 +354,40 @@ def _interface_transform(source_path: str, source: str, package_name: str | None
         expected = 1 if suffix == ".srv" else 2
         if len(separators) != expected:
             return _result(_INTERFACE_ID, source_path, source, source, f"{suffix} requires exactly {expected} separator declarations")
+    converted_lines: list[str] = []
     for number, line in enumerate(lines, 1):
         stripped = line.split("#", 1)[0].strip()
-        if not stripped or stripped == "---" or "=" in stripped:
+        if not stripped or stripped == "---":
+            converted_lines.append(line)
             continue
-        fields = stripped.split()
+        fields = stripped.split("=", 1)[0].split()
         type_name = fields[0] if fields else ""
         valid_type = bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)?(\[[0-9]*\])?", type_name))
-        valid_field = bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", fields[1])) if len(fields) == 2 else False
-        if not valid_type or not valid_field:
+        if "=" in stripped:
+            # ROS 2 requires upper-case constant names.
+            if len(fields) != 2 or not valid_type or not re.fullmatch(r"[A-Z][A-Z0-9_]*", fields[1]):
+                return _result(_INTERFACE_ID, source_path, source, source, f"line {number}: ROS 2 constants need an upper-case NAME; rename it manually")
+            converted_lines.append(line)
+            continue
+        if len(fields) != 2 or not valid_type:
             return _result(_INTERFACE_ID, source_path, source, source, f"unsupported interface declaration at line {number}")
-    path = PurePosixPath(source_path)
-    name = path.name
-    extension_directory = {".msg": "msg", ".srv": "srv", ".action": "action"}[suffix]
-    target_package = package_name or "interfaces"
-    if path.parent.name == extension_directory and path.parent.parent.name == target_package:
-        return _result(_INTERFACE_ID, source_path, source, source)
-    output_path = f"{target_package}/{extension_directory}/{name}"
-    return _result(_INTERFACE_ID, source_path, source, source, output_path=output_path)
+        # ROS 2 field names are lower snake_case with no double or trailing underscore.
+        if not re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)*", fields[1]):
+            return _result(_INTERFACE_ID, source_path, source, source, f"line {number}: field `{fields[1]}` is not lower snake_case as ROS 2 requires; renaming it changes the generated API")
+        base_type, bracket, array = type_name.partition("[")
+        if base_type in _ROS2_FIELD_TYPES:
+            start = line.find(type_name)
+            line = line[:start] + _ROS2_FIELD_TYPES[base_type] + bracket + array + line[start + len(type_name):]
+        converted_lines.append(line)
+    converted = "".join(converted_lines)
+    if converted == source:
+        # Interfaces stay at their workspace path; the package's converted
+        # CMakeLists.txt generates them with rosidl_generate_interfaces.
+        return StructuredRuleResult(
+            _INTERFACE_ID, source_path, source_path, source, "unchanged",
+            "definition is valid ROS 2 interface syntax; kept in place and generated by rosidl_generate_interfaces",
+        )
+    return _result(_INTERFACE_ID, source_path, source, converted)
 
 
 def _dependency_name_is_safe(dependency: str) -> bool:
@@ -344,7 +497,7 @@ class PythonPackagingRule:
 
 @dataclass(frozen=True)
 class InterfaceRule:
-    spec = RuleSpec(_INTERFACE_ID, "rosidl-interface-model", "Move custom interfaces to the ROS 2 interfaces package", True, lambda path: PurePosixPath(path).suffix.lower() in {".msg", ".srv", ".action"}, _interface_transform)
+    spec = RuleSpec(_INTERFACE_ID, "rosidl-interface-model", "Validate interfaces in place for rosidl_generate_interfaces", True, lambda path: PurePosixPath(path).suffix.lower() in {".msg", ".srv", ".action"}, _interface_transform)
 
 
 __all__ = [

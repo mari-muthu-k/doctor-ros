@@ -38,7 +38,7 @@ class RecordingGit:
 def test_migration_service_writes_exact_reports_and_in_place_python_source(tmp_path):
     source_path = tmp_path / "src" / "node.py"
     source_path.parent.mkdir()
-    source_path.write_text("import rospy\nvalue = rospy.get_param('~name', 'robot')\n", encoding="utf-8")
+    source_path.write_text("import rospy\nrospy.init_node('node')\nvalue = rospy.get_param('~name', 'robot')\n", encoding="utf-8")
     git = RecordingGit(tmp_path)
     context = StageContext(tmp_path, "main", "ros2-jazzy", "baseline")
 
@@ -46,7 +46,10 @@ def test_migration_service_writes_exact_reports_and_in_place_python_source(tmp_p
 
     assert result.committed
     assert result.outcome == "success"
-    assert source_path.read_text(encoding="utf-8") == "import rclpy\nvalue = self.declare_parameter('name', 'robot').value\n"
+    assert source_path.read_text(encoding="utf-8") == (
+        "import rclpy\nrclpy.init()\nnode = rclpy.create_node('node')\n"
+        "value = node.declare_parameter('name', 'robot').value\n"
+    )
     assert (tmp_path / "migration" / "changes.json").is_file()
     assert (tmp_path / "migration" / "changes.md").is_file()
     assert git.messages == ["migrate: success"]

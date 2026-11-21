@@ -138,11 +138,9 @@ class MigrationService:
                     continue
                 candidates.append((len(root_path.parts), package))
             if candidates:
-                package = max(candidates, key=lambda item: item[0])[1]
-                # Interface definitions belong to a separate ROS 2 package.
-                if PurePosixPath(path).suffix.lower() in _INTERFACE_SUFFIXES:
-                    package = f"{package}_interfaces"
-                result[path] = package
+                # Interface definitions stay in their own package and are
+                # generated there by rosidl_generate_interfaces.
+                result[path] = max(candidates, key=lambda item: item[0])[1]
         return result
 
     @staticmethod

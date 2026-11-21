@@ -19,15 +19,51 @@ from doctor_ros.domain.models import MigrationChange, SourceLocation, TodoMarker
 
 PYTHON_RULE_IDS = (
     "python.rospy.import",
+    "python.rospy.node",
     "python.rospy.parameter",
     "python.rospy.publisher",
     "python.rospy.subscriber",
     "python.rospy.service",
+    "python.rospy.logging",
     "python.rospy.lifecycle",
     "python.actionlib.move_base",
     "python.tf.usage",
     "python.qos",
 )
+
+# rospy logging calls with a direct rclpy logger equivalent.
+_LOG_LEVELS = {
+    "rospy.logdebug": "debug",
+    "rospy.loginfo": "info",
+    "rospy.logwarn": "warning",
+    "rospy.logerr": "error",
+    "rospy.logfatal": "fatal",
+}
+
+# Calls that, inside a method, make the enclosing class an rclpy Node.
+_NODE_API_CALLS = frozenset({
+    "rospy.get_param",
+    "rospy.Publisher",
+    "rospy.Subscriber",
+    "rospy.Service",
+    "actionlib.SimpleActionClient",
+    "tf.TransformListener",
+    "tf.TransformBroadcaster",
+    *_LOG_LEVELS,
+})
+
+_NODE_API_RULES = {
+    "rospy.get_param": "python.rospy.parameter",
+    "rospy.Publisher": "python.rospy.publisher",
+    "rospy.Subscriber": "python.rospy.subscriber",
+    "rospy.Service": "python.rospy.service",
+    "actionlib.SimpleActionClient": "python.actionlib.move_base",
+    "tf.TransformListener": "python.tf.usage",
+    "tf.TransformBroadcaster": "python.tf.usage",
+}
+
+# Private ROS 1 parameter names that map directly to a ROS 2 node parameter.
+_PRIVATE_PARAMETER = "~"
 
 
 @dataclass(frozen=True)
@@ -160,12 +196,35 @@ class PythonAstMigration:
         parents = _parents(tree)
         comments = _comment_spans(source)
         action_targets = _action_targets(tree)
+        goal_names = _assigned_names(tree, {"MoveBaseGoal", "move_base_msgs.msg.MoveBaseGoal"})
+        tf_listener_targets = _assigned_names(tree, {"tf.TransformListener"})
+        publisher_targets = _assigned_names(tree, {"rospy.Publisher"})
+        response_names = _service_helper_imports(tree)
+        node_name = _init_node_name(tree)
         edits: list[_Edit] = []
         todos: list[_Todo] = []
         qos_needed = False
         qos_durability_needed = False
-        action_import_needed = False
-        nav_import_needed = False
+
+        # Classes whose methods use the ROS API become rclpy Nodes.  The class
+        # header and the first statement of __init__ are the only insertions.
+        node_classes = _node_classes(tree, parents)
+        converted_classes: set[ast.ClassDef] = set()
+        for cls in node_classes:
+            outcome = self._node_class_edits(cls, node_name, source, lines, offsets, source_path, robot_id)
+            if isinstance(outcome, str):
+                todos.append(_Todo(cls, "python.rospy.node", outcome))
+            else:
+                edits.extend(outcome)
+                converted_classes.add(cls)
+        node_import_needed = any(
+            not _class_has_node_base(cls) for cls in converted_classes
+        )
+        script_style = not node_classes
+        # Calls outside a Node method are rewritten onto a variable named
+        # `node`; that is only valid when such a node exists.
+        module_node_available = (script_style and node_name is not None) or _assigns_name(tree, "node")
+        init_declared = _init_declared_parameters(tree, parents)
 
         # Imports are handled first in the ordered registry.  Import aliases
         # are deliberately rejected rather than guessed.
@@ -176,44 +235,64 @@ class PythonAstMigration:
                         continue
                     if alias.name == "rospy":
                         replacement = "import rclpy"
+                        if node_import_needed:
+                            replacement += "\nfrom rclpy.node import Node"
                         if _has_qos_call(tree):
-                            replacement += "\nfrom rclpy.qos import QoSProfile"
                             if _has_latched_qos(tree):
-                                replacement = "import rclpy\nfrom rclpy.qos import QoSProfile, QoSDurabilityPolicy"
+                                replacement += "\nfrom rclpy.qos import QoSProfile, QoSDurabilityPolicy"
                                 qos_durability_needed = True
+                            else:
+                                replacement += "\nfrom rclpy.qos import QoSProfile"
                             qos_needed = True
-                        if _has_action_client(tree):
-                            replacement += "\nfrom rclpy.action import ActionClient"
-                            action_import_needed = True
                         edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.import", robot_id))
                     elif alias.name == "tf":
                         edits.append(self._edit_node(node, source_path, offsets, "import tf2_ros", "python.tf.usage", robot_id))
                     elif alias.name == "actionlib":
                         if _has_action_client(tree):
                             edits.append(self._edit_node(node, source_path, offsets, "from rclpy.action import ActionClient", "python.actionlib.move_base", robot_id))
-                            action_import_needed = True
                         else:
                             todos.append(_Todo(node, "python.actionlib.move_base", "actionlib construct is not a supported move_base client"))
             elif isinstance(node, ast.ImportFrom):
                 names = tuple(alias.name for alias in node.names)
                 if node.module == "move_base_msgs.msg" and set(names).issubset({"MoveBaseAction", "MoveBaseGoal"}):
                     edits.append(self._edit_node(node, source_path, offsets, "from nav2_msgs.action import NavigateToPose", "python.actionlib.move_base", robot_id))
-                    nav_import_needed = True
                 elif node.module == "rospy":
                     todos.append(_Todo(node, "python.rospy.import", "from-rospy imports require a node-context decision"))
+                elif any(alias.name in response_names for alias in node.names):
+                    helpers = ", ".join(sorted(alias.name for alias in node.names if alias.name in response_names))
+                    todos.append(_Todo(node, "python.rospy.service", f"ROS 2 generates no {helpers} class; import the service type and use <Service>.Request / <Service>.Response"))
 
         # Calls and expressions are located structurally.  A full-call edit is
         # used only where argument order or a new ROS 2 expression is needed.
         for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "target_pose" and isinstance(node.value, ast.Name) and node.value.id in goal_names and isinstance(node.ctx, (ast.Load, ast.Store)):
+                # MoveBaseGoal.target_pose is NavigateToPose.Goal.pose.
+                _, end = _span(node, offsets)
+                edits.append(_Edit(
+                    end - len("target_pose"),
+                    end,
+                    "pose",
+                    RuleApplication("python.actionlib.move_base", source_path, source_path, "changed", SourceLocation(source_path, node.lineno, node.col_offset + 1), None, robot_id),
+                ))
+                continue
             if not isinstance(node, ast.Call):
                 continue
             name = _dotted_name(node.func)
+            if name in _NODE_API_CALLS and not module_node_available and _receiver(node, parents) == "node":
+                todos.append(_Todo(node, _NODE_API_RULES.get(name, "python.rospy.logging"), f"`{name}` is outside a Node method and no rclpy node is in scope; create one with rclpy.create_node(...) or move it into a Node subclass"))
+                continue
             if name == "rospy.get_param":
-                replacement = self._parameter_replacement(node, source, parents)
+                replacement, reason = self._parameter_replacement(node, source, parents, init_declared)
                 if replacement is None:
-                    todos.append(_Todo(node, "python.rospy.parameter", "parameter name or default is dynamic; no declaration was inferred"))
+                    todos.append(_Todo(node, "python.rospy.parameter", reason or "parameter name or default is dynamic; no declaration was inferred"))
                 else:
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.parameter", robot_id))
+            elif name in _LOG_LEVELS:
+                replacement = self._log_replacement(node, name, source, parents)
+                if replacement is None:
+                    todos.append(_Todo(node, "python.rospy.logging", f"`{name}` has keyword arguments; convert it to the node logger manually"))
+                else:
+                    edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.logging", robot_id))
             elif name in {"rospy.Publisher", "rospy.Subscriber"}:
                 replacement, qos_flags, reason = self._communication_replacement(node, name, source, parents)
                 if replacement is None:
@@ -228,37 +307,68 @@ class PythonAstMigration:
                     todos.append(_Todo(node, "python.rospy.service", "service declaration is dynamic or has unsupported arguments"))
                 else:
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.service", robot_id))
-            elif name in {"rospy.init_node", "rospy.spin"}:
-                if name == "rospy.init_node" and len(node.args) >= 1 and not node.keywords:
-                    edits.append(self._edit_node(node, source_path, offsets, "rclpy.init()", "python.rospy.lifecycle", robot_id))
-                elif name == "rospy.spin" and not node.args and not node.keywords:
+                    callback = _segment(node.args[2], source)
+                    todos.append(_Todo(node, "python.rospy.service", f"ROS 2 calls `{callback}` with (request, response); it must fill and return the response object"))
+            elif name == "rospy.init_node":
+                if len(node.args) == 1 and not node.keywords and _literal_string(node.args[0]) is not None:
+                    if script_style:
+                        statement = parents.get(node)
+                        if isinstance(statement, ast.Expr) and statement.value is node:
+                            indent = _indentation(lines, node.lineno)
+                            replacement = f"rclpy.init()\n{indent}node = rclpy.create_node({_literal_string(node.args[0])!r})"
+                            edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.lifecycle", robot_id))
+                        else:
+                            todos.append(_Todo(node, "python.rospy.lifecycle", "init_node is not a standalone statement; create the rclpy node manually"))
+                    else:
+                        # The node name moves into the Node subclass constructor.
+                        edits.append(self._edit_node(node, source_path, offsets, "rclpy.init()", "python.rospy.lifecycle", robot_id))
+                else:
+                    todos.append(_Todo(node, "python.rospy.lifecycle", "init_node needs a literal node name and no keyword arguments"))
+            elif name == "rospy.spin":
+                if not node.args and not node.keywords and (script_style or _assigns_name(tree, "node")):
                     edits.append(self._edit_node(node, source_path, offsets, "rclpy.spin(node)", "python.rospy.lifecycle", robot_id))
                 else:
-                    todos.append(_Todo(node, "python.rospy.lifecycle", "lifecycle call has dynamic or unsupported arguments"))
+                    todos.append(_Todo(node, "python.rospy.lifecycle", "rospy.spin() has no node variable named `node` to pass to rclpy.spin()"))
             elif name == "actionlib.SimpleActionClient":
                 replacement = self._action_replacement(node, source, parents, action_targets)
                 if replacement is None:
                     todos.append(_Todo(node, "python.actionlib.move_base", "only a literal move_base SimpleActionClient is supported"))
                 else:
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.actionlib.move_base", robot_id))
-            elif isinstance(node.func, ast.Attribute) and node.func.attr == "send_goal" and _attribute_base(node.func) in action_targets:
-                start, end = _span(node.func, offsets)
-                function_source = _segment(node.func, source)
-                replacement = function_source[:-len("send_goal")] + "send_goal_async"
-                edits.append(_Edit(
-                    start,
-                    end,
-                    replacement,
-                    RuleApplication("python.actionlib.move_base", source_path, source_path, "changed", SourceLocation(source_path, node.func.lineno, node.func.col_offset + 1), None, robot_id),
-                ))
+            elif isinstance(node.func, ast.Attribute) and _attribute_base(node.func) in action_targets:
+                method = node.func.attr
+                if method == "send_goal" and len(node.args) == 1 and not node.keywords:
+                    start, end = _span(node.func, offsets)
+                    function_source = _segment(node.func, source)
+                    replacement = function_source[:-len("send_goal")] + "send_goal_async"
+                    edits.append(_Edit(
+                        start,
+                        end,
+                        replacement,
+                        RuleApplication("python.actionlib.move_base", source_path, source_path, "changed", SourceLocation(source_path, node.func.lineno, node.func.col_offset + 1), None, robot_id),
+                    ))
+                elif method == "wait_for_server" and not node.args and not node.keywords:
+                    pass  # rclpy ActionClient.wait_for_server() has the same blocking form.
+                else:
+                    todos.append(_Todo(node, "python.actionlib.move_base", f"SimpleActionClient.{method}() has no direct rclpy ActionClient equivalent; use the futures returned by send_goal_async"))
             elif name in {"MoveBaseGoal", "move_base_msgs.msg.MoveBaseGoal"} and not node.args and not node.keywords:
                 edits.append(self._edit_node(node, source_path, offsets, "NavigateToPose.Goal()", "python.actionlib.move_base", robot_id))
             elif name in {"tf.TransformListener", "tf.TransformBroadcaster"}:
                 if node.args or node.keywords:
                     todos.append(_Todo(node, "python.tf.usage", "tf construct has arguments requiring a human migration decision"))
                 else:
-                    target = "tf2_ros.TransformListener" if name.endswith("Listener") else "tf2_ros.TransformBroadcaster"
-                    edits.append(self._edit_node(node, source_path, offsets, f"{target}()", "python.tf.usage", robot_id))
+                    receiver = _receiver(node, parents)
+                    if name.endswith("Listener"):
+                        replacement = f"tf2_ros.TransformListener(tf2_ros.Buffer(), {receiver})"
+                    else:
+                        replacement = f"tf2_ros.TransformBroadcaster({receiver})"
+                    edits.append(self._edit_node(node, source_path, offsets, replacement, "python.tf.usage", robot_id))
+            elif isinstance(node.func, ast.Attribute) and _attribute_base(node.func) in tf_listener_targets:
+                todos.append(_Todo(node, "python.tf.usage", f"tf listener `{node.func.attr}` has no tf2_ros listener equivalent; query the listener's buffer (e.g. buffer.lookup_transform(target, source, rclpy.time.Time()))"))
+            elif isinstance(node.func, ast.Attribute) and node.func.attr == "publish" and _attribute_base(node.func) in publisher_targets and len(node.args) == 1 and _is_string_expression(node.args[0]):
+                todos.append(_Todo(node, "python.rospy.publisher", "rclpy publishers require a message instance, not a plain string (e.g. String(data=...))"))
+            elif name in response_names:
+                todos.append(_Todo(node, "python.rospy.service", f"`{name}(...)` does not exist in ROS 2; populate the response argument passed to the callback instead"))
             elif name == "tf.transformations":
                 todos.append(_Todo(node, "python.tf.usage", "tf.transformations has no deterministic tf2_ros equivalent"))
             elif name is not None and name.startswith("rospy."):
@@ -338,19 +448,97 @@ class PythonAstMigration:
         return _Edit(start, end, replacement, RuleApplication(rule_id, path, path, "changed", SourceLocation(path, node.lineno, node.col_offset + 1), None, robot_id))
 
     @staticmethod
-    def _parameter_replacement(node: ast.Call, source: str, parents: dict[ast.AST, ast.AST]) -> str | None:
+    def _node_class_edits(
+        cls: ast.ClassDef,
+        node_name: str | None,
+        source: str,
+        lines: Sequence[str],
+        offsets: Sequence[int],
+        path: str,
+        robot_id: str | None,
+    ) -> list[_Edit] | str:
+        """Make ``cls`` an rclpy Node, or explain why that needs a human."""
+        init = next((item for item in cls.body if isinstance(item, ast.FunctionDef) and item.name == "__init__"), None)
+        if _class_has_node_base(cls):
+            return []
+        if cls.bases or cls.keywords:
+            return f"class `{cls.name}` already has base classes; add rclpy.node.Node inheritance manually"
+        if init is None:
+            return f"class `{cls.name}` uses the ROS API but has no __init__ to call Node.__init__ from"
+        if node_name is None:
+            return f"class `{cls.name}` needs a node name, but no literal rospy.init_node(...) name was found"
+        if any(_dotted_name(call.func) == "super().__init__" or (isinstance(call.func, ast.Attribute) and call.func.attr == "__init__") for call in ast.walk(init) if isinstance(call, ast.Call)):
+            return f"class `{cls.name}` __init__ already calls a base constructor; pass the node name to Node.__init__ manually"
+        body = list(init.body)
+        if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
+            body = body[1:]
+        if not body or body[0].lineno == init.lineno:
+            return f"class `{cls.name}` __init__ has no separate statement line to insert Node.__init__ before"
+
+        # Header: `class Name:` -> `class Name(Node):`.  Locate the name with a
+        # plain string search on the header line, starting at the class token.
+        header_line = lines[cls.lineno - 1]
+        name_index = header_line.find(cls.name, cls.col_offset)
+        if name_index < 0:
+            return f"class `{cls.name}` header could not be located"
+        after = name_index + len(cls.name)
+        line_start = offsets[cls.lineno - 1]
+        if header_line[after:after + 2] == "()":
+            header_edit = (line_start + after + 1, line_start + after + 1, "Node")
+        elif header_line[after:after + 1] == ":":
+            header_edit = (line_start + after, line_start + after, "(Node)")
+        else:
+            return f"class `{cls.name}` header has an unsupported shape"
+
+        first = body[0]
+        indent = _indentation(lines, first.lineno)
+        insert_at = offsets[first.lineno - 1]
+        location = SourceLocation(path, cls.lineno, cls.col_offset + 1)
+        init_location = SourceLocation(path, first.lineno, 1)
+        return [
+            _Edit(header_edit[0], header_edit[1], header_edit[2], RuleApplication("python.rospy.node", path, path, "changed", location, None, robot_id)),
+            _Edit(insert_at, insert_at, f"{indent}super().__init__({node_name!r})\n", RuleApplication("python.rospy.node", path, path, "changed", init_location, None, robot_id)),
+        ]
+
+    @staticmethod
+    def _parameter_replacement(
+        node: ast.Call,
+        source: str,
+        parents: dict[ast.AST, ast.AST],
+        init_declared: set[str] | frozenset[str] = frozenset(),
+    ) -> tuple[str | None, str | None]:
         if len(node.args) not in {1, 2} or node.keywords:
-            return None
+            return None, "parameter call has keyword arguments or an unsupported argument count"
         name = _literal_string(node.args[0])
         if name is None:
-            return None
-        if name.startswith("~"):
-            name = name[1:]
+            return None, "parameter name or default is dynamic; no declaration was inferred"
+        if not name.startswith(_PRIVATE_PARAMETER) or not name[1:].isidentifier():
+            return None, f"`{name}` is not a private (~name) parameter; ROS 2 has no global or namespace parameters, so its owner must be decided manually"
+        name = name[1:]
+        receiver = _receiver(node, parents)
+        function = _enclosing_function(node, parents)
+        if receiver == "self" and function is not None and function.name != "__init__":
+            if name in init_declared:
+                return f"self.get_parameter({name!r}).value", None
+            return None, f"parameter `{name}` is read outside __init__; declare it once in __init__ (declare_parameter raises if called again)"
         default = _segment(node.args[1], source) if len(node.args) == 2 else None
-        expression = f"self.declare_parameter({name!r}"
+        expression = f"{receiver}.declare_parameter({name!r}"
         if default is not None:
             expression += f", {default}"
-        return expression + ").value"
+        return expression + ").value", None
+
+    @staticmethod
+    def _log_replacement(node: ast.Call, name: str, source: str, parents: dict[ast.AST, ast.AST]) -> str | None:
+        if node.keywords or not node.args or any(isinstance(arg, ast.Starred) for arg in node.args):
+            return None
+        receiver = _receiver(node, parents)
+        message = _segment(node.args[0], source)
+        if len(node.args) > 1:
+            # rospy formats extra arguments with the % operator.
+            values = [_segment(arg, source) for arg in node.args[1:]]
+            joined = f"{values[0]}," if len(values) == 1 else ", ".join(values)
+            message = f"{message} % ({joined})"
+        return f"{receiver}.get_logger().{_LOG_LEVELS[name]}({message})"
 
     @staticmethod
     def _communication_replacement(node: ast.Call, name: str, source: str, parents: dict[ast.AST, ast.AST]) -> tuple[str | None, tuple[bool, bool], str | None]:
@@ -473,15 +661,101 @@ def _receiver(node: ast.Call, parents: dict[ast.AST, ast.AST]) -> str:
 
 
 def _action_targets(tree: ast.AST) -> set[str]:
+    return _assigned_names(tree, {"actionlib.SimpleActionClient"})
+
+
+def _assigned_names(tree: ast.AST, constructors: set[str]) -> set[str]:
+    """Names/attributes assigned from a call to one of ``constructors``."""
     targets: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _dotted_name(node.value.func) == "actionlib.SimpleActionClient":
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _dotted_name(node.value.func) in constructors:
             for target in node.targets:
                 if isinstance(target, ast.Attribute):
                     targets.add(target.attr)
                 elif isinstance(target, ast.Name):
                     targets.add(target.id)
     return targets
+
+
+def _assigns_name(tree: ast.AST, name: str) -> bool:
+    return any(
+        isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
+        for node in ast.walk(tree)
+    )
+
+
+def _service_helper_imports(tree: ast.AST) -> set[str]:
+    """ROS 1 ``<Srv>Request``/``<Srv>Response`` classes imported from a .srv module."""
+    helpers: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").endswith(".srv"):
+            imported = {alias.name for alias in node.names if alias.asname is None}
+            for name in imported:
+                for suffix in ("Request", "Response"):
+                    if name.endswith(suffix) and name[: -len(suffix)] in imported:
+                        helpers.add(name)
+    return helpers
+
+
+def _init_node_name(tree: ast.AST) -> str | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _dotted_name(node.func) == "rospy.init_node" and node.args:
+            name = _literal_string(node.args[0])
+            if name:
+                return name
+    return None
+
+
+def _enclosing_function(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    current = parents.get(node)
+    while current is not None and not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        current = parents.get(current)
+    return current
+
+
+def _node_classes(tree: ast.AST, parents: dict[ast.AST, ast.AST]) -> list[ast.ClassDef]:
+    """Classes with a ``self`` method that calls the ROS 1 node API, in source order."""
+    found: list[ast.ClassDef] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _dotted_name(node.func) not in _NODE_API_CALLS:
+            continue
+        if _receiver(node, parents) != "self":
+            continue
+        function = _enclosing_function(node, parents)
+        cls = parents.get(function) if function is not None else None
+        if isinstance(cls, ast.ClassDef) and cls not in found:
+            found.append(cls)
+    return sorted(found, key=lambda item: (item.lineno, item.col_offset))
+
+
+def _class_has_node_base(cls: ast.ClassDef) -> bool:
+    return any(_dotted_name(base) in {"Node", "rclpy.node.Node"} for base in cls.bases)
+
+
+def _init_declared_parameters(tree: ast.AST, parents: dict[ast.AST, ast.AST]) -> set[str]:
+    declared: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _dotted_name(node.func) == "rospy.get_param" and node.args:
+            name = _literal_string(node.args[0])
+            function = _enclosing_function(node, parents)
+            if name and name.startswith(_PRIVATE_PARAMETER) and function is not None and function.name == "__init__":
+                declared.add(name[1:])
+    return declared
+
+
+def _indentation(lines: Sequence[str], lineno: int) -> str:
+    line = lines[lineno - 1]
+    return line[: len(line) - len(line.lstrip(" \t"))]
+
+
+def _is_string_expression(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return _is_string_expression(node.left) or _is_string_expression(node.right)
+    return False
 
 
 def _attribute_base(node: ast.Attribute) -> str | None:

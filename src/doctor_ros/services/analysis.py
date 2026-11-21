@@ -481,7 +481,10 @@ class AnalysisService:
                 json.loads(source)
                 detected = "json"
             elif suffix == ".toml":
-                import tomllib
+                try:
+                    import tomllib
+                except ImportError:  # Python 3.10: the tomli backport is a dependency there.
+                    import tomli as tomllib  # type: ignore[no-redef]
                 tomllib.loads(source)
                 detected = "toml"
             elif suffix == ".xml":

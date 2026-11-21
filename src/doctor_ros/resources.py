@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from importlib.resources import files
-from importlib.resources.abc import Traversable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # importlib.resources.abc only exists on Python 3.11+; the package supports
+    # 3.10, so the type is needed for annotations only.
+    from importlib.resources.abc import Traversable
 
 
 _PACKAGE = "doctor_ros"

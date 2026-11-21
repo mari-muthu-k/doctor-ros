@@ -37,12 +37,24 @@ def _convert(source_path: str, source: str, package_name: str | None = None) -> 
 
     unsupported: list[str] = []
     changed = False
+    parents = {child: parent for parent in root.iter() for child in parent}
+    for element in root.iter():
+        tag = _local(element.tag)
+        parent_tag = _local(parents[element].tag) if element in parents else None
+        if tag in {"param", "rosparam"} and parent_tag in {"launch", "group"}:
+            # ROS 2 has no parameter server: a parameter outside <node> applies
+            # to the nodes launched after it in the same scope.
+            if tag == "param" and set(element.attrib) == {"name", "value"}:
+                element.tag = "set_parameter"
+                changed = True
+            else:
+                unsupported.append(f"<{tag}> outside <node> needs a ROS 2 scope decision (set_parameter or a per-node <param from=...>)")
     for element in root.iter():
         tag = _local(element.tag)
         if "}" in element.tag:
             element.tag = tag
             changed = True
-        if tag in {"arg", "remap", "param", "rosparam", "node", "group", "launch"}:
+        if tag in {"arg", "remap", "param", "rosparam", "node", "group", "launch", "set_parameter"}:
             for key, value in list(element.attrib.items()):
                 converted = _substitution(value)
                 if converted != value:
@@ -75,7 +87,7 @@ def _convert(source_path: str, source: str, package_name: str | None = None) -> 
                 unsupported.append("rosparam construct without a deterministic load file")
         elif tag in {"include", "machine", "test", "env"}:
             unsupported.append(f"unsupported launch element <{tag}>")
-        elif tag not in {"launch", "arg", "group", "node", "remap", "param", "rosparam", "push-ros-namespace"}:
+        elif tag not in {"launch", "arg", "group", "node", "remap", "param", "rosparam", "push-ros-namespace", "set_parameter"}:
             unsupported.append(f"unsupported launch element <{tag}>")
 
     if unsupported:
