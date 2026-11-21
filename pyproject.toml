@@ -17,6 +17,9 @@ classifiers = [
 ]
 dependencies = [
   "PyYAML>=6.0",
+  "tree-sitter>=0.23",
+  "tree-sitter-cpp>=0.23",
+  "tomli>=2.0; python_version < '3.11'",
 ]
 
 [dependency-groups]
