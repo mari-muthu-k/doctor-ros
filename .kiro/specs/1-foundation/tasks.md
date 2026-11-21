@@ -60,13 +60,13 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
 
 - [x] 7.1 Implement C++ `tree-sitter-cpp` migration rules and their deterministic tests.
   - Implement the ordered C++ rule registry using `tree-sitter-cpp`, with stable Rule IDs and structured parsing rather than regex-based source interpretation.
-  - Convert supported `roscpp` usage to `rclcpp`, ROS 1 parameters to declared ROS 2 parameters, `queue_size` to QoS Depth, supported actionlib `move_base` clients to Nav2 `NavigateToPose`, and supported `tf` usage to `tf2_ros`.
+  - Convert the `roscpp`, `tf`, actionlib and interface headers and the `pkg::Msg` interface type names, which are correct in isolation. Preserve constructs that need the `rclcpp::Node` structure (NodeHandle, publishers with `queue_size`/latch, subscriptions, services, parameters, logging, `tf` listeners, actionlib `move_base` clients, `ros::init`/`ros::spin`) as TODO Markers whose reasons name the ROS 2 replacement, such as `create_publisher<pkg::msg::T>(topic, rclcpp::QoS(depth).transient_local())`.
   - Preserve unsupported or human-decision constructs byte-for-byte and emit deterministic changed, unchanged, or TODO outcomes with Rule IDs, source paths, and reasons.
   - Add parser, fixture, property-based, determinism, preservation, and idempotence tests covering Properties 10–12 and 14 where applicable, including parser dispatch, stable IDs, parameter/QoS/navigation/transform conversion, unsupported constructs, and repeatable output.
   - _Requirements: 3.1, 3.3, 3.4_
 
 - [x] 8.1 Implement metadata, interfaces, and launch rules with their tests.
-  - Implement deterministic structured rules for `package.xml` to format 3, catkin `CMakeLists.txt` to `ament_cmake`, `setup.py` to `ament_python` conventions, and `.msg`/`.srv` movement into the required interfaces package representation.
+  - Implement deterministic structured rules for `package.xml` to format 3, catkin `CMakeLists.txt` to `ament_cmake` with `rosidl_generate_interfaces`, a TODO Marker for ROS 1 catkin `setup.py` (the package becomes `ament_cmake`), and in-place `.msg`/`.srv`/`.action` validation for `rosidl_generate_interfaces`.
   - Convert ROS 1 launch XML to ROS 2 launch XML while preserving argument names and values, remaps, namespaces, and parameter assignments, using namespace-aware structured XML parsing.
   - Register stable Rule IDs and preserve unsupported or decision-required metadata and launch constructs with TODO Markers rather than inferring behavior.
   - Add metadata, interface, launch parser, fixture, property-based, preservation, determinism, and idempotence tests covering Properties 10, 12, and 14, including declaration preservation despite serialized ordering changes and coverage of both ROS 1 fixtures.
@@ -121,7 +121,8 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
   - Verify that only F0–F3 and F10 behavior is wired and that F4–F9 and AWS behavior remain excluded.
   - _Requirements: 1.1–6.6_
 
-- [x] 15.1 Validate packaging and document the release process.
+- [ ] 15.1 Validate packaging and document the release process.
+  - Status: all items are done except the TestPyPI publication and the post-install smoke test, which need the user's TestPyPI account.
   - Build the sdist and wheel from the authoritative package version, run `twine check` against both artifacts, and add required packaging tests for metadata, package data, entry points, and distribution installation where practical.
   - Publish the release candidate to TestPyPI; TestPyPI requires the user to have a TestPyPI account, and the distribution name `doctor-ros-mcp` may need to be registered there before publication. Install the TestPyPI distribution with `uvx --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ doctor-ros-mcp`, and rerun the installed-package MCP stdio smoke test, including exact tool registration and bundled Dockerfile loading from outside the repository checkout.
   - After the user explicitly approves a real PyPI release of version `0.1.0`, verify `uvx doctor-ros-mcp@0.1.0`; do not run this check now because real PyPI currently has only placeholder releases `0.0.1` and `0.0.2`.
