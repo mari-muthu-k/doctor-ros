@@ -44,8 +44,9 @@ doctor-ros = "doctor_ros.cli:main"
 markers = [
   "ros_containers: runs real Docker/Podman ROS containers; opt in with `pytest -m ros_containers`",
   "rmf_containers: loads generated fleet config with Open-RMF in a Docker/Podman container; opt in with `pytest -m rmf_containers`",
+  "fleet_demo: runs the simulated Open-RMF fleet demo with Docker/Podman compose; opt in with `pytest -m fleet_demo`",
 ]
-addopts = "-m 'not ros_containers and not rmf_containers'"
+addopts = "-m 'not ros_containers and not rmf_containers and not fleet_demo'"
 
 [tool.hatch.version]
 path = "src/doctor_ros/__about__.py"
