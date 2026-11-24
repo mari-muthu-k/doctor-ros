@@ -109,8 +109,7 @@ def test_analyze_migrate_build_then_verify_on_the_migration_branch(tmp_path, cap
     assert again["verification"] == recorded["verification"]
     assert _git(root, "status", "--porcelain") == ""
 
-    # Scope commands still report their status; the source branch is untouched.
-    assert _run(root, factory, capsys, "fleet-config")[1]["scope_status"]["status"] == "out_of_scope_for_current_spec"
+    # Deploy still reports its scope status; the source branch is untouched.
     assert _run(root, factory, capsys, "deploy")[1]["scope_status"]["status"] == "out_of_scope_for_current_spec"
     _git(root, "checkout", "-q", "main")
     assert _git(root, "rev-parse", "HEAD") == source_head

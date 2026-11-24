@@ -25,19 +25,21 @@ from doctor_ros.domain.models import (
     ServiceResult,
     StageContext,
 )
+from doctor_ros.domain.fleet_profile import FleetConfigRequest
 from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
-from doctor_ros.serialization import to_json, verification_summary
+from doctor_ros.serialization import fleet_config_summary, to_json, verification_summary
 from doctor_ros.services.analysis import AnalysisService
 from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
+from doctor_ros.services.fleet_config import FleetConfigService
 from doctor_ros.services.migration import MigrationService
 from doctor_ros.services.scope import ScopeStatusProvider
 from doctor_ros.services.staging import StageContextError, StageContextLoader
 from doctor_ros.services.verify import VerifyService
 
 COMMANDS = ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
-SCOPE_COMMANDS = frozenset(("fleet-config", "deploy"))
+SCOPE_COMMANDS = frozenset(("deploy",))
 
 
 class CliError(ValueError):
@@ -58,6 +60,7 @@ class ServiceContainer:
     build: Any
     scope: Any
     verify: Any = None
+    fleet_config: Any = None
 
 
 @dataclass(frozen=True)
@@ -132,8 +135,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help="count this run as a self-repair attempt (at most three per robot)")
     verify.add_argument("--runtime", choices=("docker", "podman"), default="docker")
 
-    for name in ("fleet-config", "deploy"):
-        _add_command_parser(subparsers, name)
+    fleet_config = _add_command_parser(subparsers, "fleet-config")
+    fleet_config.add_argument(
+        "--config", dest="config_paths", action="append", default=[], metavar="PATH",
+        help="user fleet configuration file whose values were written into fleet-profile.yaml "
+             "(repeatable; repository-relative; never parsed by Doctor ROS)",
+    )
+
+    _add_command_parser(subparsers, "deploy")
     return parser
 
 
@@ -216,12 +225,13 @@ def create_services(repository_root: Path) -> ServiceContainer:
         build=BuildService(git),
         scope=ScopeStatusProvider(),
         verify=VerifyService(git),
+        fleet_config=FleetConfigService(git),
     )
 
 
 def _service(container: Any, name: str) -> Any:
     if isinstance(container, Mapping):
-        aliases = {"analysis": ("analysis", "analysis_service"), "migration": ("migration", "migration_service"), "build": ("build", "build_service"), "scope": ("scope", "scope_provider"), "verify": ("verify", "verify_service")}
+        aliases = {"analysis": ("analysis", "analysis_service"), "migration": ("migration", "migration_service"), "build": ("build", "build_service"), "scope": ("scope", "scope_provider"), "verify": ("verify", "verify_service"), "fleet_config": ("fleet_config", "fleet_config_service")}
         for key in aliases[name]:
             if key in container:
                 return container[key]
@@ -289,6 +299,9 @@ def _service_payload(command: str, result: Any) -> tuple[dict[str, Any], int, tu
     summary = verification_summary(result)
     if summary is not None:
         payload["verification"] = summary
+    fleet_summary = fleet_config_summary(result)
+    if fleet_summary is not None:
+        payload["fleet_config"] = fleet_summary
     errors = tuple(
         str(item.get("message", item)) if isinstance(item, Mapping) else str(item)
         for item in diagnostics
@@ -342,7 +355,7 @@ def dispatch(
         if command in SCOPE_COMMANDS and services is None:
             # Scope status is deliberately repository-independent.  Keep the
             # path for service-factory compatibility, but do not require a
-            # checkout or inspect Git for verify, fleet-config, or deploy.
+            # checkout or inspect Git for deploy.
             root = Path(repository_value).expanduser().resolve()
         else:
             root = _repository_root(repository_value) if services is None else Path(repository_value).expanduser().resolve()
@@ -410,6 +423,16 @@ def dispatch(
                 runtime=getattr(arguments, "runtime", "docker"),
             )
             result = _service(services, "verify").verify(request)
+        elif command == "fleet-config":
+            context = _load_context(root, state)
+            branch = getattr(arguments, "branch", None)
+            if branch is not None and branch != context.migration_branch:
+                raise CliError(
+                    "--branch for fleet-config must match the recorded migration branch",
+                    code="invalid_branch",
+                )
+            request = FleetConfigRequest(context, tuple(getattr(arguments, "config_paths", None) or ()))
+            result = _service(services, "fleet_config").fleet_config(request)
         else:
             # Scope commands do not fall through to a service operation.
             return _scope_payload(command, _scope_status(_service(services, "scope"), command))
@@ -454,6 +477,16 @@ def _write_result(result: CLIResult, *, output: str, json_output: bool) -> None:
                 checks = ", ".join(f"{name}={verdict}" for name, verdict in robot["checks"].items())
                 sys.stdout.write(f"{robot_id}: {robot['overall']} ({checks}) attempt={robot['attempt']}\n")
             for path in summary["artifact_paths"]:
+                sys.stdout.write(f"artifact: {path}\n")
+        elif "fleet_config" in result.payload:
+            summary = result.payload["fleet_config"]
+            counts = ", ".join(f"{name}={value}" for name, value in summary["counts"].items())
+            sys.stdout.write(f"profile: {summary['profile_path']} ({counts})\n")
+            for failure in summary["validation"]:
+                sys.stdout.write(f"validation: {failure['check']} {failure['element']}: {failure['detail']}\n")
+            for rule in summary["unsupported"]:
+                sys.stdout.write(f"unsupported: {rule['area']}: {rule['description']}\n")
+            for path in [*summary["generated"], *summary["artifact_paths"]]:
                 sys.stdout.write(f"artifact: {path}\n")
         else:
             sys.stdout.write(to_json(result.payload.get("data", {}), indent=2) + "\n")

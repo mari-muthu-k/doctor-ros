@@ -242,7 +242,7 @@ def test_complete_fixture_flow_is_branch_safe_deterministic_and_mcp_callable(tmp
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "fleet_config", "arguments": {}},
+            "params": {"name": "deploy", "arguments": {}},
         }),
     ]) + "\n"
     stream = StringIO()
@@ -254,7 +254,7 @@ def test_complete_fixture_flow_is_branch_safe_deterministic_and_mcp_callable(tmp
     ]
     mcp_scope = responses[2]["result"]["structuredContent"]
     assert mcp_scope["outcome"] == "success"
-    assert mcp_scope["tool"] == "fleet_config"
+    assert mcp_scope["tool"] == "deploy"
     assert mcp_scope["scope_status"]["status"] == "out_of_scope_for_current_spec"
     assert _git(root, "status", "--porcelain") == ""
 
