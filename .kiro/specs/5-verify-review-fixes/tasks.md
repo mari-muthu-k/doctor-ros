@@ -12,4 +12,4 @@
   - [x] 3.1 Add regression tests proving an unrelated dirty path cannot enter a verify commit and a build commit still includes a pending source fix.
   - [x] 3.2 Validate pending paths against the artifact policy only for verify before staging.
   - [x] 3.3 Run `uv run pytest -q tests/test_stage_committer.py`.
-- [ ] 4. Run `uv run pytest -q` and correct any regression.
+- [x] 4. Run `uv run pytest -q` and correct any regression.

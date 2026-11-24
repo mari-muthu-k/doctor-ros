@@ -46,6 +46,9 @@ def close(expected: Any, observed: Any, tolerances: Tolerances) -> bool:
 
 
 def first_mismatch(expected: Mapping[str, Any], observed: Mapping[str, Any], tolerances: Tolerances) -> tuple[str, Any, Any] | None:
+    # A pair with no shared comparable field is not comparable at all; the caller reports it as UNRESOLVED.
+    if not (set(expected) & set(observed)):
+        return None
     for path in sorted(expected):
         if path not in observed:
             return path, expected[path], None
