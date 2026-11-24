@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>battery_monitor</name>
+  <version>0.1.0</version>
+  <description>Migrated ROS 2 fixture used by the verify tests.</description>
+  <maintainer email="doctor@example.test">Doctor ROS</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

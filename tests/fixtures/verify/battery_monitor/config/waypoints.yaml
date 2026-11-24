@@ -1,0 +1,4 @@
+# Named waypoints the fleet reporter drives to, in map coordinates (metres).
+waypoints:
+  lab: {x: 2.0, y: 0.0}
+  ward: {x: 2.0, y: 3.0}

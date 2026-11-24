@@ -1,0 +1,24 @@
+topology: shared_ros_master
+robots:
+  - robot_id: robot_1
+    namespace: null
+    frames: [map, odom, base_link]
+    capabilities: {}
+    endpoints:
+      - kind: topic
+        name: battery
+        message_type: std_msgs/Float32
+        qos: {queue_size: '1'}
+        robot_id: robot_1
+        scope: robot
+        source_location: {path: battery_monitor/monitor.py, line: 16, column: 9}
+      - kind: topic
+        name: low_battery
+        message_type: std_msgs/Bool
+        qos: {queue_size: '1'}
+        robot_id: robot_1
+        scope: robot
+        source_location: {path: battery_monitor/monitor.py, line: 15, column: 26}
+    source_locations: []
+fleet_endpoints: []
+fleet_configuration: []

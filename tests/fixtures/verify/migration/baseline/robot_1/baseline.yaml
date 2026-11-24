@@ -1,0 +1,8 @@
+robot_id: robot_1
+baseline_commit: baseline
+source: scripted
+bag: migration/baseline/robot_1/baseline.bag
+bag_sha256: null
+graph: migration/baseline/robot_1/graph.json
+navigation: migration/baseline/robot_1/navigation.json
+log_path: migration/baseline/robot_1/record-log.txt

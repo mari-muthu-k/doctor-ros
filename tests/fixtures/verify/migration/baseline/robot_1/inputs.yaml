@@ -1,0 +1,13 @@
+topics:
+  - name: /battery
+    type: std_msgs/Float32
+    rate_hz: 10
+    messages: [{data: 0.9}, {data: 0.5}, {data: 0.15}, {data: 0.1}]
+scenario:
+  classic_world: worlds/clinic.world
+  harmonic_world: worlds/clinic.sdf
+  robot_model: urdf/robot.urdf.xacro
+  spawn: {x: 0.0, y: 0.0}
+  goals:
+    - {id: lab, x: 2.0, y: 0.0}
+    - {id: ward, x: 2.0, y: 3.0}

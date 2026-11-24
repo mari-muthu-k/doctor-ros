@@ -1,0 +1,4 @@
+<launch>
+  <node pkg="battery_monitor" exec="monitor" name="battery_monitor"/>
+  <node pkg="battery_monitor" exec="reporter" name="fleet_reporter"/>
+</launch>

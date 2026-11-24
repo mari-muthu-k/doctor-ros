@@ -28,17 +28,20 @@ from doctor_ros.domain.models import (
     ServiceResult,
     StageContext,
 )
+from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
+from doctor_ros.serialization import verification_summary
 from doctor_ros.services.analysis import AnalysisService
 from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
 from doctor_ros.services.migration import MigrationService
 from doctor_ros.services.scope import ScopeStatusProvider
 from doctor_ros.services.staging import StageContextError, StageContextLoader
+from doctor_ros.services.verify import VerifyService
 
 
 TOOL_NAMES = ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-_SCOPE_TO_CLI = {"verify": "verify", "fleet_config": "fleet-config", "deploy": "deploy"}
+_SCOPE_TO_CLI = {"fleet_config": "fleet-config", "deploy": "deploy"}
 
 
 @dataclass
@@ -49,6 +52,7 @@ class ServiceContainer:
     migration: Any
     build: Any
     scope: Any
+    verify: Any = None
 
 
 @dataclass(frozen=True)
@@ -82,8 +86,19 @@ _COMMON_PROPERTIES: dict[str, Any] = {
 }
 
 
-def _schema(*, build: bool = False, scope: bool = False) -> dict[str, Any]:
+def _schema(*, build: bool = False, scope: bool = False, verify: bool = False) -> dict[str, Any]:
     properties: dict[str, Any] = dict(_COMMON_PROPERTIES)
+    if verify:
+        properties.update({
+            "robots": {"type": "array", "items": {"type": "string"},
+                       "description": "Robots to verify; default is every robot in the Fleet Interface."},
+            "record_baseline": {"type": "boolean",
+                                "description": "Record the ROS 1 baseline from the baseline commit first."},
+            "import_bag": {"type": "string", "description": "Existing ROS 1 bag to use as the baseline (one robot)."},
+            "repair_cycle": {"type": "boolean",
+                             "description": "Count this run as a self-repair attempt (at most three per robot)."},
+            "runtime": {"type": "string", "enum": ["docker", "podman"]},
+        })
     if build:
         properties.update({
             "runtime": {"type": "string", "enum": ["docker", "podman"]},
@@ -101,7 +116,12 @@ _TOOL_DEFINITIONS = (
     ToolDefinition("analyze", "Inventory a ROS 1 migration workspace.", _schema()),
     ToolDefinition("migrate", "Apply deterministic ROS 1 to ROS 2 migration rules.", _schema()),
     ToolDefinition("build", "Build migrated ROS 2 source in a configured Jazzy container.", _schema(build=True)),
-    ToolDefinition("verify", "Return the deterministic foundation scope status for verify.", _schema(scope=True)),
+    ToolDefinition(
+        "verify",
+        "Verify migrated robots against their recorded ROS 1 baseline: replay, graph, QoS and a "
+        "headless Gazebo Harmonic navigation scenario. Use record_baseline to record the baseline first.",
+        _schema(verify=True),
+    ),
     ToolDefinition("fleet_config", "Return the deterministic foundation scope status for fleet configuration.", _schema(scope=True)),
     ToolDefinition("deploy", "Return the deterministic foundation scope status for deploy.", _schema(scope=True)),
 )
@@ -117,6 +137,7 @@ def create_services(repository_root: Path) -> ServiceContainer:
         migration=MigrationService(git),
         build=BuildService(git),
         scope=ScopeStatusProvider(),
+        verify=VerifyService(git),
     )
 
 
@@ -138,6 +159,7 @@ def _service(container: Any, name: str) -> Any:
         "migration": ("migration", "migration_service"),
         "build": ("build", "build_service"),
         "scope": ("scope", "scope_provider"),
+        "verify": ("verify", "verify_service"),
     }
     if isinstance(container, Mapping):
         for alias in aliases[name]:
@@ -243,7 +265,43 @@ def _service_payload(tool_name: str, result: Any) -> dict[str, Any]:
         value = getattr(result, field, None)
         if value is not None:
             payload[field] = _jsonable(value)
+    summary = verification_summary(result)
+    if summary is not None:
+        payload["verification"] = summary
     return payload
+
+
+def _optional_bool(arguments: Mapping[str, Any], name: str) -> bool:
+    value = arguments.get(name, False)
+    if not isinstance(value, bool):
+        raise MCPError(-32602, f"{name} must be a boolean")
+    return value
+
+
+def _verify_request(root: Path, context: StageContext, args: Mapping[str, Any]) -> VerifyRequest:
+    robots = args.get("robots", [])
+    if not isinstance(robots, list) or any(not isinstance(item, str) or not item.strip() for item in robots):
+        raise MCPError(-32602, "robots must be a list of non-empty strings")
+    robots = list(robots)
+    robot_id = _optional_string(args, "robot_id")
+    if robot_id:
+        robots.append(robot_id)
+    runtime = args.get("runtime", "docker")
+    if runtime not in ("docker", "podman"):
+        raise MCPError(-32602, "runtime must be docker or podman")
+    import_bag = _optional_string(args, "import_bag")
+    bag_path = None
+    if import_bag is not None:
+        bag_path = Path(import_bag).expanduser()
+        bag_path = (bag_path if bag_path.is_absolute() else root / bag_path).resolve()
+    return VerifyRequest(
+        context,
+        robot_ids=tuple(robots),
+        record_baseline=_optional_bool(args, "record_baseline"),
+        import_bag=bag_path,
+        repair_cycle=_optional_bool(args, "repair_cycle"),
+        runtime=runtime,
+    )
 
 
 def _scope_payload(tool_name: str, status: ScopeStatus) -> dict[str, Any]:
@@ -304,6 +362,8 @@ def dispatch_tool(
             result = _service(container, "migration").migrate(
                 MigrationRequest(context, robot_id=_optional_string(args, "robot_id"))
             )
+        elif name == "verify":
+            result = _service(container, "verify").verify(_verify_request(root, context, args))
         else:
             runtime = args.get("runtime", "docker")
             image = args.get("image", DEFAULT_JAZZY_IMAGE)

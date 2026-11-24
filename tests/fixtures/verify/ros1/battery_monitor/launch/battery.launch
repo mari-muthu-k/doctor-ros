@@ -1,0 +1,4 @@
+<launch>
+  <node pkg="battery_monitor" type="monitor.py" name="battery_monitor"/>
+  <node pkg="battery_monitor" type="reporter.py" name="fleet_reporter"/>
+</launch>

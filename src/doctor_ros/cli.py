@@ -25,17 +25,19 @@ from doctor_ros.domain.models import (
     ServiceResult,
     StageContext,
 )
+from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
-from doctor_ros.serialization import to_json
+from doctor_ros.serialization import to_json, verification_summary
 from doctor_ros.services.analysis import AnalysisService
 from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
 from doctor_ros.services.migration import MigrationService
 from doctor_ros.services.scope import ScopeStatusProvider
 from doctor_ros.services.staging import StageContextError, StageContextLoader
+from doctor_ros.services.verify import VerifyService
 
 COMMANDS = ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
-SCOPE_COMMANDS = frozenset(("verify", "fleet-config", "deploy"))
+SCOPE_COMMANDS = frozenset(("fleet-config", "deploy"))
 
 
 class CliError(ValueError):
@@ -55,6 +57,7 @@ class ServiceContainer:
     migration: Any
     build: Any
     scope: Any
+    verify: Any = None
 
 
 @dataclass(frozen=True)
@@ -118,7 +121,18 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--package-name", default=None)
     build.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="container environment value")
 
-    for name in ("verify", "fleet-config", "deploy"):
+    verify = _add_command_parser(subparsers, "verify")
+    verify.add_argument("--robot", dest="robots", action="append", default=[], metavar="ROBOT_ID",
+                        help="robot to verify (repeatable; default: every robot in the Fleet Interface)")
+    verify.add_argument("--record-baseline", action="store_true",
+                        help="record the ROS 1 baseline from the baseline commit before verifying")
+    verify.add_argument("--import-bag", default=None, metavar="PATH",
+                        help="use an existing ROS 1 bag as the baseline (one robot)")
+    verify.add_argument("--repair-cycle", action="store_true",
+                        help="count this run as a self-repair attempt (at most three per robot)")
+    verify.add_argument("--runtime", choices=("docker", "podman"), default="docker")
+
+    for name in ("fleet-config", "deploy"):
         _add_command_parser(subparsers, name)
     return parser
 
@@ -201,12 +215,13 @@ def create_services(repository_root: Path) -> ServiceContainer:
         migration=MigrationService(git),
         build=BuildService(git),
         scope=ScopeStatusProvider(),
+        verify=VerifyService(git),
     )
 
 
 def _service(container: Any, name: str) -> Any:
     if isinstance(container, Mapping):
-        aliases = {"analysis": ("analysis", "analysis_service"), "migration": ("migration", "migration_service"), "build": ("build", "build_service"), "scope": ("scope", "scope_provider")}
+        aliases = {"analysis": ("analysis", "analysis_service"), "migration": ("migration", "migration_service"), "build": ("build", "build_service"), "scope": ("scope", "scope_provider"), "verify": ("verify", "verify_service")}
         for key in aliases[name]:
             if key in container:
                 return container[key]
@@ -271,6 +286,9 @@ def _service_payload(command: str, result: Any) -> tuple[dict[str, Any], int, tu
         outcome = "failure"
     diagnostics = _to_jsonable(result_data.get("diagnostics", []))
     payload = {"command": command, **result_data, "outcome": outcome, "completed": outcome == "success"}
+    summary = verification_summary(result)
+    if summary is not None:
+        payload["verification"] = summary
     errors = tuple(
         str(item.get("message", item)) if isinstance(item, Mapping) else str(item)
         for item in diagnostics
@@ -371,6 +389,27 @@ def dispatch(
                 package_name=getattr(arguments, "package_name", None),
             )
             result = _service(services, "build").build(BuildRequest(context, configuration))
+        elif command == "verify":
+            context = _load_context(root, state)
+            branch = getattr(arguments, "branch", None)
+            if branch is not None and branch != context.migration_branch:
+                raise CliError(
+                    "--branch for verify must match the recorded migration branch",
+                    code="invalid_branch",
+                )
+            robots = list(getattr(arguments, "robots", None) or [])
+            if getattr(arguments, "robot_id", None):
+                robots.append(arguments.robot_id)
+            import_bag = getattr(arguments, "import_bag", None)
+            request = VerifyRequest(
+                context,
+                robot_ids=tuple(robots),
+                record_baseline=bool(getattr(arguments, "record_baseline", False)),
+                import_bag=Path(import_bag).expanduser().resolve() if import_bag else None,
+                repair_cycle=bool(getattr(arguments, "repair_cycle", False)),
+                runtime=getattr(arguments, "runtime", "docker"),
+            )
+            result = _service(services, "verify").verify(request)
         else:
             # Scope commands do not fall through to a service operation.
             return _scope_payload(command, _scope_status(_service(services, "scope"), command))
@@ -408,6 +447,14 @@ def _write_result(result: CLIResult, *, output: str, json_output: bool) -> None:
             sys.stdout.write("completed: false\n")
         if "scope_status" in result.payload:
             sys.stdout.write(f"scope_status: {result.payload['scope_status']['status']}\n")
+        elif "verification" in result.payload:
+            summary = result.payload["verification"]
+            sys.stdout.write(f"overall: {summary['overall']}\n")
+            for robot_id, robot in summary["robots"].items():
+                checks = ", ".join(f"{name}={verdict}" for name, verdict in robot["checks"].items())
+                sys.stdout.write(f"{robot_id}: {robot['overall']} ({checks}) attempt={robot['attempt']}\n")
+            for path in summary["artifact_paths"]:
+                sys.stdout.write(f"artifact: {path}\n")
         else:
             sys.stdout.write(to_json(result.payload.get("data", {}), indent=2) + "\n")
     for error in result.errors:

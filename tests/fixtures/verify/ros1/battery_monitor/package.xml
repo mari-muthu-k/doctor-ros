@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>battery_monitor</name>
+  <version>0.1.0</version>
+  <description>ROS 1 Noetic original of the verify fixture (baseline commit).</description>
+  <maintainer email="doctor@example.test">Doctor ROS</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>move_base_msgs</exec_depend>
+  <exec_depend>actionlib</exec_depend>
+</package>
