@@ -1,0 +1,13 @@
+<launch>
+  <arg name="robot_namespace" default="/robot_1" />
+  <arg name="config_file" default="$(find python_fleet_bot)/config/params.yaml" />
+  <arg name="mission_id" default="deliver_lab_samples" />
+  <group ns="$(arg robot_namespace)">
+    <rosparam command="load" file="$(arg config_file)" />
+    <param name="mission_id" value="$(arg mission_id)" />
+    <node pkg="python_fleet_bot" type="fleet_navigation.py" name="navigation" output="screen">
+      <remap from="status" to="delivery_status" />
+      <remap from="goal" to="navigation_goal" />
+    </node>
+  </group>
+</launch>

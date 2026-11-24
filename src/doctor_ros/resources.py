@@ -1,0 +1,32 @@
+"""Access bundled runtime resources from an installed distribution."""
+
+from __future__ import annotations
+
+from importlib.resources import files
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # importlib.resources.abc only exists on Python 3.11+; the package supports
+    # 3.10, so the type is needed for annotations only.
+    from importlib.resources.abc import Traversable
+
+
+_PACKAGE = "doctor_ros"
+
+
+def bundled_resource(name: str) -> Traversable:
+    """Return a package resource without relying on a checkout or ``__file__``."""
+    if not name or "/" in name or "\\" in name or name in {".", ".."}:
+        raise ValueError("resource name must be a direct bundled filename")
+    resource = files(_PACKAGE).joinpath("data", name)
+    if not resource.is_file():
+        raise FileNotFoundError(f"bundled resource not found: {name}")
+    return resource
+
+
+def read_bundled_resource(name: str, encoding: str = "utf-8") -> str:
+    return bundled_resource(name).read_text(encoding=encoding)
+
+
+def read_jazzy_dockerfile() -> str:
+    return read_bundled_resource("jazzy.Dockerfile")

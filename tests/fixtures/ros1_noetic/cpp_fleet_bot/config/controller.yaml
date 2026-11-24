@@ -1,0 +1,8 @@
+robot_id: robot_1
+namespace: /robot_1
+frames:
+  global: map
+  odometry: odom
+  base: base_link
+status_topic: cpp_status
+status_queue_size: 10

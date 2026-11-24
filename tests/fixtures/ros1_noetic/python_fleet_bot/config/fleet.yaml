@@ -1,0 +1,31 @@
+fleet:
+  name: clinic_fleet
+  ros_master_topology: shared_ros_master
+  configuration_format: yaml
+  source_locations:
+    - path: scripts/fleet_navigation.py
+      declarations: [rospy, actionlib, tf, status_topic, dispatch_service]
+    - path: launch/fleet_robot.launch
+      declarations: [robot_namespace, rosparam, remap, mission_id]
+robots:
+  - id: robot_1
+    namespace: /robot_1
+    master_uri: http://rosmaster:11311
+    frames: [map, odom, base_link]
+    capabilities:
+      - navigation
+      - delivery
+    topics:
+      status:
+        name: /robot_1/status
+        type: python_fleet_bot/DeliveryStatus
+        queue_size: 10
+        latch: true
+    services:
+      dispatch:
+        name: /robot_1/dispatch
+        type: python_fleet_bot/Dispatch
+    actions:
+      move_base:
+        name: /robot_1/move_base
+        type: move_base_msgs/MoveBaseAction
