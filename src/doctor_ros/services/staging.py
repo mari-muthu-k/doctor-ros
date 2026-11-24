@@ -87,7 +87,9 @@ class StageCommitter:
     contract; on any later failure it remains in the workspace for diagnosis.
     """
 
-    STAGES = frozenset(("analyze", "migrate", "build", "verify"))
+    STAGES = frozenset(("analyze", "migrate", "build", "verify", "fleet_config"))
+    # These stages may only commit pending paths inside their own allow-list.
+    _BOUNDED_PENDING_STAGES = frozenset(("verify", "fleet_config"))
 
     def __init__(
         self,
@@ -240,13 +242,14 @@ class StageCommitter:
             return path_failure
 
         # Pending migration-branch work is included in analyze, migrate, and build
-        # transactions. Verify is limited to its evidence artifact allow-list.
+        # transactions. Verify and fleet_config are limited to their artifact
+        # allow-lists; for fleet_config this includes removed generated files.
         try:
             pending = tuple(self.git.dirty_paths())
             normalized_pending = set()
             for path in pending:
                 normalized = self.policy.normalize(path)
-                if stage == "verify":
+                if stage in self._BOUNDED_PENDING_STAGES:
                     self.policy.validate(stage, normalized)
                 normalized_pending.add(normalized)
             all_paths = tuple(sorted(set(paths) | normalized_pending))
@@ -399,6 +402,14 @@ class StageCommitter:
         artifacts: Sequence[str | Path],
     ) -> StageCommitResult:
         return self.commit(context, "verify", outcome, artifacts)
+
+    def commit_fleet_config(
+        self,
+        context: StageContext,
+        outcome: str,
+        artifacts: Sequence[str | Path],
+    ) -> StageCommitResult:
+        return self.commit(context, "fleet_config", outcome, artifacts)
 
 
 # This alias makes the intent explicit to services that want a small callable seam.
