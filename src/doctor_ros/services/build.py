@@ -32,12 +32,16 @@ from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.process import ProcessResult, ProcessRunner
 from doctor_ros.resources import bundled_resource
 from doctor_ros.domain.paths import normalize_repository_relative_path
+from .images import ImagePreparer
 from .migration import MigrationService
 from .staging import StageCommitter
 
 
 BUILD_LOG = "migration/logs/build.json"
 DEFAULT_JAZZY_IMAGE = "doctor-ros-jazzy:latest"
+JAZZY_IMAGE_PREPARER = ImagePreparer(
+    "jazzy.Dockerfile", {DEFAULT_JAZZY_IMAGE, "doctor-ros-jazzy"}, stage="build", label="Jazzy"
+)
 
 
 class WorkspaceLayoutError(ValueError):
@@ -236,98 +240,14 @@ class BuildService:
         diagnostics: list[Diagnostic],
         operations: list[dict[str, Any]],
     ) -> bool:
-        image = configuration.image
-        if self._is_default_image(image):
-            present = getattr(runtime, "image_present", None)
-            if callable(present):
-                inspected = present(image)
-            else:
-                inspected = runtime.pull_or_verify(image)
-            operations.append({"operation": "image_inspect", "result": self._process_data(inspected)})
-            if inspected.succeeded:
-                return True
-            if inspected.missing_executable:
-                diagnostics.append(self._diagnostic(
-                    "runtime_unavailable",
-                    "the selected container runtime executable is unavailable.",
-                    configured_value=configuration.runtime,
-                    cause=inspected.stderr,
-                ))
-                return False
-            if inspected.timed_out:
-                diagnostics.append(self._diagnostic(
-                    "process_timeout",
-                    "container image inspection timed out before completion.",
-                    configured_value=image,
-                    cause=inspected.stderr,
-                ))
-                return False
-            if inspected.canceled:
-                diagnostics.append(self._diagnostic(
-                    "process_canceled",
-                    "container image inspection was canceled before completion.",
-                    configured_value=image,
-                    cause=inspected.stderr,
-                ))
-                return False
-            with self._dockerfile_path() as dockerfile:
-                built = runtime.build_image(dockerfile, image)
-            operations.append({
-                "operation": "image_build",
-                "dockerfile": "doctor_ros/data/jazzy.Dockerfile",
-                "result": self._process_data(built),
-            })
-            if built.succeeded:
-                return True
-            if built.missing_executable:
-                diagnostics.append(self._diagnostic(
-                    "runtime_unavailable",
-                    "the selected container runtime executable is unavailable while building the image.",
-                    configured_value=configuration.runtime,
-                    cause=built.stderr,
-                ))
-            elif built.timed_out:
-                diagnostics.append(self._diagnostic(
-                    "process_timeout",
-                    "default Jazzy image build timed out before completion.",
-                    configured_value=image,
-                    cause=built.stderr,
-                ))
-            elif built.canceled:
-                diagnostics.append(self._diagnostic(
-                    "process_canceled",
-                    "default Jazzy image build was canceled before completion.",
-                    configured_value=image,
-                    cause=built.stderr,
-                ))
-            else:
-                diagnostics.append(self._diagnostic(
-                    "image_unavailable",
-                    "the configured default Jazzy image could not be built.",
-                    configured_value=image,
-                    cause=built.stderr or built.stdout,
-                ))
-            return False
-        verified = runtime.pull_or_verify(image)
-        operations.append({"operation": "image_pull_or_verify", "result": self._process_data(verified)})
-        if verified.succeeded:
-            return True
-        if verified.missing_executable:
-            code = "runtime_unavailable"
-            message = "the selected container runtime executable is unavailable."
-        elif verified.timed_out:
-            code = "process_timeout"
-            message = "container image acquisition timed out before completion."
-        elif verified.canceled:
-            code = "process_canceled"
-            message = "container image acquisition was canceled before completion."
-        else:
-            code = "image_unavailable"
-            message = "the configured container image could not be obtained or verified."
-        diagnostics.append(self._diagnostic(
-            code, message, configured_value=image, cause=verified.stderr or verified.stdout
-        ))
-        return False
+        return JAZZY_IMAGE_PREPARER.prepare(
+            runtime,
+            configuration.image,
+            configuration.runtime,
+            diagnostics,
+            operations,
+            dockerfile_path=self._dockerfile_path,
+        )
 
     @staticmethod
     def _runtime_result_diagnostics(
