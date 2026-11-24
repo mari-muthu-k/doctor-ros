@@ -6,4 +6,4 @@
 - [x] 2. Decode P5 maps with CRLF header delimiters
   - [x] 2.1 Add a regression test that verifies CRLF P5 samples and occupancy remain aligned.
   - [x] 2.2 Recognize CRLF only when the declared raster byte count permits it.
-- [ ] 3. Run the full non-container test suite
+- [x] 3. Run the full non-container test suite
