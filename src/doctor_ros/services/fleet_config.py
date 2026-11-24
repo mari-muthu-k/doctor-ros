@@ -115,6 +115,17 @@ class FleetConfigService:
                 path=FLEET_INTERFACE_PATH, cause=str(exc)))
             return None
 
+    def _completed_analysis(self, run: _Run) -> Mapping[str, Any] | None:
+        analysis = self._json(ANALYSIS_PATH)
+        if not isinstance(analysis, Mapping) or analysis.get("outcome") != "success":
+            run.blocking.append(_diagnostic(
+                "fleet_analysis_incomplete",
+                "run analyze first; fleet configuration requires a completed analysis.",
+                path=ANALYSIS_PATH,
+            ))
+            return None
+        return analysis
+
     def _is_file(self, path: str) -> bool:
         try:
             return self.filesystem.is_file(path)
@@ -209,12 +220,13 @@ class FleetConfigService:
         fleet = self._fleet_interface(run)
         if fleet is None:
             return "failure"
+        analysis = self._completed_analysis(run)
+        if analysis is None:
+            return "failure"
         run.config_inputs = self._config_inputs(request, fleet, run)
         if run.blocking:
             return "failure"
-        analysis = self._json(ANALYSIS_PATH)
-        inventory = [item for item in (analysis or {}).get("inventory", ()) if isinstance(item, Mapping)] \
-            if isinstance(analysis, Mapping) else []
+        inventory = [item for item in analysis.get("inventory", ()) if isinstance(item, Mapping)]
         fresh = skeleton(fleet, inventory, self._missions(inventory))
 
         existing_text = self._read(PROFILE_PATH)

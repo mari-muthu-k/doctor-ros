@@ -88,6 +88,26 @@ def test_missing_analysis_commits_a_failure_pointing_at_analyze(tmp_path):
     assert "run analyze first" in assumptions and _rmf_files(root) == set()
 
 
+@pytest.mark.parametrize("analysis", (None, {"outcome": "failure"}))
+def test_fleet_interface_requires_a_completed_analysis_record(tmp_path, analysis):
+    root = write_fleet_repo(tmp_path / "repo")
+    analysis_path = root / "migration/analysis.json"
+    if analysis is None:
+        analysis_path.unlink()
+    else:
+        analysis_path.write_text(json.dumps(analysis), encoding="utf-8")
+    before = (root / PROFILE).read_bytes()
+
+    result, git = _run(root)
+
+    assert result.outcome == "failure" and result.committed
+    assert git.messages == ["fleet_config: failure"]
+    assert "fleet_analysis_incomplete" in _codes(result)
+    assert (root / PROFILE).read_bytes() == before
+    assert _rmf_files(root) == set()
+    assert "run analyze first" in (root / "migration/fleet/assumptions.md").read_text(encoding="utf-8")
+
+
 def test_missing_profile_writes_the_skeleton_and_generates_nothing(tmp_path):
     root = write_fleet_repo(tmp_path / "repo", profile=None)
     result, git = _run(root)
