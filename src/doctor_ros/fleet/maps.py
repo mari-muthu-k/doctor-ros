@@ -119,9 +119,14 @@ def decode_pgm(data: bytes, path: str = "") -> tuple[int, int, list[int]]:
             raise ValueError("invalid PGM dimensions")
         total = width * height
         if magic == b"P5":
-            raster = data[index + 1:]
             size = 1 if maxval < 256 else 2
-            if len(raster) < total * size:
+            raster_size = total * size
+            # Netpbm permits one whitespace byte after maxval. Accommodate a
+            # CRLF delimiter only when its LF leaves one extra byte beyond the
+            # declared raster; otherwise that byte can be a valid pixel value.
+            delimiter = 2 if data[index:index + 2] == b"\r\n" and len(data) - index - 1 == raster_size + 1 else 1
+            raster = data[index + delimiter:]
+            if len(raster) < raster_size:
                 raise ValueError("PGM raster is truncated")
             if size == 1:
                 raw = list(raster[:total])

@@ -28,6 +28,20 @@ def test_p2_and_p5_of_the_same_image_decode_equally():
     assert decode_pgm(pgm(5, 5, occupied, maxval=1000)) == decode_pgm(pgm(5, 5, occupied))
 
 
+def test_p5_crlf_header_consumes_the_extra_delimiter_byte_without_shifting_occupancy():
+    image = b"P5\n2 1\n255\r\n" + bytes((0, 254))
+
+    assert decode_pgm(image) == (2, 1, [0, 254])
+    grid = load_map(map_yaml(), image)
+    assert grid.is_occupied(0, 0) and not grid.is_occupied(0, 1)
+
+
+def test_p5_lf_header_preserves_a_first_pixel_whitespace_value():
+    image = b"P5\n2 1\n255\n" + bytes((10, 254))
+
+    assert decode_pgm(image) == (2, 1, [10, 254])
+
+
 def test_occupancy_follows_negate_and_threshold():
     grid = load_map(map_yaml(), pgm(4, 3, {(1, 2)}), map_file="maps/ward.yaml")
     assert (grid.width, grid.height) == (4, 3)

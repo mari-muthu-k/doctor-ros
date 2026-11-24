@@ -28,12 +28,13 @@ The P5 decoder skips exactly one byte after `maxval`. For a CRLF header it reads
 
 ### Expected Behavior
 
-The P5 decoder consumes the complete whitespace separator after `maxval` before reading binary raster data.
+The P5 decoder follows the Netpbm single-whitespace rule, except that it recognizes a CRLF delimiter only when the bytes remaining after the parsed header are exactly one byte longer than the declared raster. This prevents an LF byte from becoming the first CRLF image sample without discarding a legitimate first-pixel whitespace value.
 
 #### Acceptance criteria
 
-- A P5 image whose header ends with CRLF decodes every sample at its original position.
-- Occupancy derived from that image identifies the correct cells.
+- A P5 image whose header ends with CRLF and whose remaining bytes are `width * height + 1` decodes every sample at its original position.
+- A valid LF-header P5 image whose first pixel has value `10` still reads that first pixel as `10`.
+- Occupancy derived from the CRLF image identifies the correct cells.
 - Existing LF-header P5, P2, and 16-bit PGM behavior remains unchanged.
 
 ### Unchanged Behavior
