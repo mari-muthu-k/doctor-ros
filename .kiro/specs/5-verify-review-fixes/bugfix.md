@@ -38,12 +38,13 @@ Scenarios without a configured map retain their existing navigation-launch behav
 `StageCommitter` adds every dirty path already on the migration branch to a verify commit without validating each one against the verify artifact policy.
 
 ### Expected Behavior
-Before staging pending changes, `StageCommitter` validates them for the active stage. A disallowed pending path rejects the operation without staging or committing it.
+Before staging pending changes for `verify`, `StageCommitter` validates them against the verify artifact policy. A disallowed pending path rejects the operation without staging or committing it.
 
 **Acceptance criteria**
 - A verify commit with a dirty unrelated file fails with `artifact_policy_violation`.
 - No paths are staged and no commit is made in that case.
 - Pending allowed verification evidence continues to be included in a verify commit.
+- A build commit continues to include pending migration-branch source fixes.
 
 ### Unchanged Behavior
-Migration-stage source paths remain allowed where the migration artifact policy permits them. Existing branch-target and dirty-source-branch safety remain unchanged.
+Analyze, migrate, and build retain their current behavior of including pending migration-branch work in their stage commits. Migration-stage source paths remain allowed where the migration artifact policy permits them. Existing branch-target and dirty-source-branch safety remain unchanged.

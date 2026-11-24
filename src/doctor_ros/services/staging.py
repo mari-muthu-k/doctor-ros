@@ -239,15 +239,25 @@ class StageCommitter:
             )
             return path_failure
 
-        # Any work already present after selecting the migration branch belongs
-        # to that branch's stage transaction, including Kiro's pending fixes.
+        # Pending migration-branch work is included in analyze, migrate, and build
+        # transactions. Verify is limited to its evidence artifact allow-list.
         try:
             pending = tuple(self.git.dirty_paths())
             normalized_pending = set()
             for path in pending:
-                normalized_pending.add(self.policy.normalize(path))
+                normalized = self.policy.normalize(path)
+                if stage == "verify":
+                    self.policy.validate(stage, normalized)
+                normalized_pending.add(normalized)
             all_paths = tuple(sorted(set(paths) | normalized_pending))
-        except (ArtifactPolicyViolation, ValueError) as exc:
+        except ArtifactPolicyViolation as exc:
+            return self._failure(
+                stage,
+                "artifact_policy_violation",
+                "a pending verification path is outside the ArtifactPolicy boundary.",
+                cause=str(exc),
+            )
+        except ValueError as exc:
             return self._failure(
                 stage,
                 "pending_path_invalid",

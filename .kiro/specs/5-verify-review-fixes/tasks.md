@@ -8,8 +8,8 @@
   - [x] 2.1 Add a regression test proving a configured missing map is an asset-unavailable scenario result.
   - [x] 2.2 Require a configured map before simulation and report only validated assets.
   - [x] 2.3 Run `uv run pytest -q tests/test_verify_jazzy_runner.py`.
-- [ ] 3. Enforce policy for pending verify changes (R3)
-  - [ ] 3.1 Add a regression test proving an unrelated dirty path cannot enter a verify commit.
-  - [ ] 3.2 Validate pending paths against the active stage artifact policy before staging.
-  - [ ] 3.3 Run `uv run pytest -q tests/test_stage_committer.py`.
+- [x] 3. Enforce policy for pending verify changes only (R3)
+  - [x] 3.1 Add regression tests proving an unrelated dirty path cannot enter a verify commit and a build commit still includes a pending source fix.
+  - [x] 3.2 Validate pending paths against the artifact policy only for verify before staging.
+  - [x] 3.3 Run `uv run pytest -q tests/test_stage_committer.py`.
 - [ ] 4. Run `uv run pytest -q` and correct any regression.
