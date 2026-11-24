@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Doctor ROS verify self-repair",
+      "description": "After each Doctor ROS verify call, repair failing robots within the 3-attempt limit.",
+      "trigger": "PostToolUse",
+      "matcher": "(^|[^a-z])verify$",
+      "action": {
+        "type": "agent",
+        "prompt": "A Doctor ROS verify call just returned. Read verification.robots in its result. For each robot whose overall verdict is FAIL or UNRESOLVED: (1) if repair_allowed is false, or the diagnostics include repair_attempts_exhausted, stop working on that robot and report its preserved failure evidence to the user; it has used all 3 repair attempts. (2) If the robot is UNRESOLVED because a dependency is unavailable (runtime, image, container, gazebo, nav2, asset, baseline, build, migrated_app or bag), do not edit code; stop and ask the user to provide the dependency. (3) Otherwise fix the reported failure in the migrated source on the migration branch, then call verify again with repair_cycle set to true and robots set to only the robots you repaired. Never edit migration/verification.json, the attempt counters or the baseline files, and never run more than 3 repair attempts for one robot. When no robot has repair_allowed true, stop and summarize the verdicts."
+      }
+    }
+  ]
+}

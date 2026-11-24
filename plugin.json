@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "doctor-ros",
+  "version": "0.1.0.dev0",
+  "description": "Migrate a ROS 1 robot fleet to ROS 2 Jazzy and Open-RMF one robot at a time while the rest of the fleet keeps working: analyze, migrate, build, verify, fleet configuration and on-site rollout files.",
+  "author": {
+    "name": "Doctor ROS contributors",
+    "url": "https://github.com/mari-muthu-k/doctor-ros"
+  },
+  "homepage": "https://github.com/mari-muthu-k/doctor-ros#readme",
+  "repository": "https://github.com/mari-muthu-k/doctor-ros",
+  "license": "Apache-2.0",
+  "keywords": ["ros", "ros2", "ros-migration", "open-rmf", "robot-fleet", "jazzy"]
+}
