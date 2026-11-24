@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from doctor_ros.domain.branches import InvalidBranchName, validate_branch_name
 from doctor_ros.domain.models import Diagnostic, SetupRequest, SetupResult, SetupState, StageContext
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
@@ -80,6 +81,20 @@ class SetupService:
         return tuple(diagnostics)
 
     def prepare(self, request: SetupRequest) -> SetupResult:
+        if request.branch is not None:
+            try:
+                validate_branch_name(request.branch)
+            except InvalidBranchName as exc:
+                return SetupResult(
+                    outcome="failure",
+                    diagnostics=(
+                        self._diagnostic(
+                            "invalid_branch",
+                            str(exc),
+                            configured_value=request.branch,
+                        ),
+                    ),
+                )
         if Path(request.repository_root).resolve() != self.git.root.resolve():
             return SetupResult(
                 outcome="failure",
@@ -94,7 +109,10 @@ class SetupService:
 
         try:
             snapshot = self.git.snapshot()
-            filesystem_snapshot = self.filesystem.snapshot()
+            # Setup writes only these two files; tracked content is restored by Git.
+            filesystem_snapshot = self.filesystem.snapshot(
+                paths=(self.STATE_PATH, self.COMMITTED_STATE_PATH)
+            )
         except Exception as exc:
             return SetupResult(
                 outcome="failure",

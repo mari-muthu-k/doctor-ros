@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from doctor_ros.domain.branches import InvalidBranchName, validate_branch_name
 from doctor_ros.domain.models import (
     AnalysisRequest,
     BuildConfiguration,
@@ -22,7 +23,6 @@ from doctor_ros.domain.models import (
     MigrationRequest,
     ScopeStatus,
     ServiceResult,
-    SetupState,
     StageContext,
 )
 from doctor_ros.ports.filesystem import FileSystemAdapter
@@ -161,8 +161,10 @@ def _repository_root(value: str) -> Path:
 def _validate_branch(value: str | None) -> None:
     if value is None:
         return
-    if not value.strip() or value.startswith("-") or value.endswith("/") or ".." in value or any(char.isspace() for char in value):
-        raise CliError(f"invalid branch name: {value!r}", code="invalid_branch")
+    try:
+        validate_branch_name(value)
+    except InvalidBranchName as exc:
+        raise CliError(str(exc), code="invalid_branch") from exc
 
 
 def _state_path(root: Path, value: str | None) -> Path | None:
@@ -216,18 +218,19 @@ def _service(container: Any, name: str) -> Any:
 
 
 def _load_context(root: Path, state: Path | None) -> StageContext:
-    filesystem = FileSystemAdapter(root)
+    loader = StageContextLoader(FileSystemAdapter(root))
     if state is None:
-        return StageContextLoader(filesystem).load(root)
+        return loader.load(root)
     try:
-        setup_state = SetupState.from_yaml(state.read_text(encoding="utf-8"))
-        return StageContext.from_setup_state(root, setup_state)
-    except Exception as exc:
+        text = state.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
         raise CliError(
             f"migration state file is invalid: {state}: {exc}",
             code="invalid_state",
             path=str(state),
         ) from exc
+    # A supplied state file may only restate the authoritative record.
+    return loader.load_with_override(root, text)
 
 
 def _result_data(result: Any) -> dict[str, Any]:

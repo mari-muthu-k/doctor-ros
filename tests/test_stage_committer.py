@@ -20,7 +20,7 @@ class FakeFileSystem:
     def read_text(self, path, encoding="utf-8"):
         return self.files[str(path).replace("\\", "/")].decode(encoding)
 
-    def snapshot(self):
+    def snapshot(self, paths=None):
         return FileSystemSnapshot(self.files)
 
 

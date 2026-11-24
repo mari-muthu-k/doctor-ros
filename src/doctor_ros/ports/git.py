@@ -114,10 +114,10 @@ class GitRepositoryAdapter:
         )
 
     def create_branch(self, name: str, at_commit: str) -> None:
-        self._run(("branch", name, at_commit))
+        self._run(("branch", "--end-of-options", name, at_commit))
 
     def checkout(self, name: str) -> None:
-        self._run(("checkout", "--quiet", name))
+        self._run(("checkout", "--quiet", "--end-of-options", name, "--"))
 
     def stage(self, paths: Sequence[str]) -> None:
         values = tuple(paths)
@@ -129,7 +129,12 @@ class GitRepositoryAdapter:
         return self.head_commit()
 
     def restore(self, snapshot: RepositorySnapshot) -> None:
-        """Restore refs first, then checkout the original branch and files."""
+        """Restore refs, check out the original branch, then reset a clean snapshot.
+
+        When the snapshot was clean, the index and tracked files are reset to
+        the restored HEAD so staged or committed setup work cannot leak onto
+        the original branch. A dirty snapshot's index and files are left alone.
+        """
         current = self.local_branches()
         for name, commit in snapshot.branch_heads.items():
             if name not in current or self.head_commit(name) != commit:
@@ -139,6 +144,8 @@ class GitRepositoryAdapter:
             self.checkout(snapshot.active_branch)
         for name in sorted(current - snapshot.local_branches):
             self._run(("update-ref", "-d", f"refs/heads/{name}"))
+        if snapshot.is_clean:
+            self._run(("reset", "--quiet", "--hard", "HEAD"))
 
     def is_clean(self) -> bool:
         return not self.dirty_paths()

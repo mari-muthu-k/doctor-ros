@@ -36,6 +36,30 @@ class StageContextLoader:
             raise StageContextError(
                 "authoritative migration state is invalid"
             ) from exc
+        return self._context(root, state)
+
+    def load_with_override(
+        self,
+        repository_root: Path | str | None,
+        override_text: str,
+    ) -> StageContext:
+        """Load the authoritative context and require a supplied state to match it."""
+
+        authoritative = self.load(repository_root)
+        try:
+            override = SetupState.from_yaml(override_text)
+        except Exception as exc:
+            raise StageContextError("supplied migration state is invalid") from exc
+        supplied = self._context(authoritative.repository_root, override)
+        for field in ("source_branch", "migration_branch", "baseline_commit"):
+            if getattr(supplied, field) != getattr(authoritative, field):
+                raise StageContextError(
+                    f"supplied migration state does not match the authoritative state: {field}"
+                )
+        return authoritative
+
+    @staticmethod
+    def _context(root: Path, state: SetupState) -> StageContext:
         if not state.clean_working_tree:
             raise StageContextError("authoritative setup state does not record a clean working tree")
         if state.setup_outcome != "success":

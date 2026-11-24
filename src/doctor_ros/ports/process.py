@@ -75,7 +75,10 @@ class ProcessRunner:
                 cwd=cwd,
                 env=merged_env,
                 capture_output=True,
-                text=True,
+                # Tools emit UTF-8 (Git paths, compiler logs) regardless of the
+                # host locale; undecodable bytes must never raise.
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 check=False,
             )
@@ -91,9 +94,9 @@ class ProcessRunner:
             stdout = exc.stdout or ""
             stderr = exc.stderr or ""
             if isinstance(stdout, bytes):
-                stdout = stdout.decode(errors="replace")
+                stdout = stdout.decode("utf-8", errors="replace")
             if isinstance(stderr, bytes):
-                stderr = stderr.decode(errors="replace")
+                stderr = stderr.decode("utf-8", errors="replace")
             return ProcessResult(
                 executable=executable,
                 argv=arguments,

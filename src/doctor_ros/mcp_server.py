@@ -9,6 +9,7 @@ structured domain results; this adapter owns only protocol translation.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, IO, Mapping, Sequence
 
 from doctor_ros import __version__
+from doctor_ros.domain.branches import InvalidBranchName, validate_branch_name
 from doctor_ros.domain.models import (
     AnalysisRequest,
     BuildConfiguration,
@@ -24,7 +26,6 @@ from doctor_ros.domain.models import (
     MigrationRequest,
     ScopeStatus,
     ServiceResult,
-    SetupState,
     StageContext,
 )
 from doctor_ros.ports.filesystem import FileSystemAdapter
@@ -166,6 +167,16 @@ def _optional_string(arguments: Mapping[str, Any], name: str) -> str | None:
     return value
 
 
+def _optional_branch(arguments: Mapping[str, Any]) -> str | None:
+    value = _optional_string(arguments, "branch")
+    if value is not None:
+        try:
+            validate_branch_name(value)
+        except InvalidBranchName as exc:
+            raise MCPError(-32602, str(exc), {"code": "invalid_branch"}) from exc
+    return value
+
+
 def _state_path(root: Path, value: str | None) -> Path | None:
     if value is None:
         return None
@@ -181,13 +192,15 @@ def _state_path(root: Path, value: str | None) -> Path | None:
 def _load_context(root: Path, state_value: str | None) -> StageContext:
     try:
         state = _state_path(root, state_value)
+        loader = StageContextLoader(FileSystemAdapter(root))
         if state is not None:
-            return StageContext.from_setup_state(root, SetupState.from_yaml(state.read_text(encoding="utf-8")))
-        return StageContextLoader(FileSystemAdapter(root)).load(root)
+            # A supplied state file may only restate the authoritative record.
+            return loader.load_with_override(root, state.read_text(encoding="utf-8"))
+        return loader.load(root)
     except MCPError:
         raise
     except StageContextError as exc:
-        raise MCPError(-32602, str(exc)) from exc
+        raise MCPError(-32602, str(exc), {"code": "invalid_stage_context"}) from exc
     except Exception as exc:
         raise MCPError(-32602, f"migration state is invalid: {exc}") from exc
 
@@ -280,11 +293,11 @@ def dispatch_tool(
     container = services if services is not None else (service_factory or create_services)(root)
     if name == "analyze":
         result = _service(container, "analysis").analyze(
-            AnalysisRequest(root, _optional_string(args, "branch"), _optional_string(args, "robot_id"))
+            AnalysisRequest(root, _optional_branch(args), _optional_string(args, "robot_id"))
         )
     else:
+        branch = _optional_branch(args)
         context = _load_context(root, _optional_string(args, "state"))
-        branch = _optional_string(args, "branch")
         if branch is not None and branch != context.migration_branch:
             raise MCPError(-32602, "branch must match the recorded migration branch for this tool")
         if name == "migrate":
@@ -413,13 +426,14 @@ class MCPServer:
             return _rpc_error(request_id, -32603, "internal server error", str(exc)) if "id" in request else None
         return {"jsonrpc": "2.0", "id": request_id, "result": result} if "id" in request else None
 
-    def run(self, input_stream: IO[str] | None = None, output_stream: IO[str] | None = None) -> int:
-        input_stream = input_stream or sys.stdin
+    def run(self, input_stream: IO[Any] | None = None, output_stream: IO[Any] | None = None) -> int:
+        input_stream = _binary_input(input_stream or sys.stdin)
         output_stream = output_stream or sys.stdout
         for message, framed in _read_messages(input_stream):
             try:
-                request = json.loads(message)
-            except (TypeError, json.JSONDecodeError) as exc:
+                # JSON-RPC bodies are UTF-8 bytes; never decode with the locale.
+                request = json.loads(message.decode("utf-8"))
+            except (TypeError, ValueError) as exc:
                 response = _rpc_error(None, -32700, "parse error", str(exc))
             else:
                 response = self.handle_request(request)
@@ -435,34 +449,54 @@ def _rpc_error(request_id: Any, code: int, message: str, data: Any = None) -> di
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
 
 
-def _read_messages(stream: IO[str]):
-    """Read newline-delimited MCP messages and Content-Length framed input."""
+def _binary_input(stream: IO[Any]) -> IO[bytes]:
+    """Return a byte stream for *stream* so framing is independent of locale."""
+
+    if isinstance(stream, io.TextIOBase):
+        buffer = getattr(stream, "buffer", None)
+        if buffer is not None:
+            return buffer
+        # In-memory text streams have no byte buffer; their text is UTF-8 encoded.
+        return io.BytesIO(stream.read().encode("utf-8"))
+    return stream
+
+
+def _read_messages(stream: IO[bytes]):
+    """Read newline-delimited MCP messages and byte-accurate Content-Length frames."""
 
     while True:
         first = stream.readline()
         if not first:
             return
-        if first.lower().startswith("content-length:"):
+        if first.lower().startswith(b"content-length:"):
             try:
-                length = int(first.split(":", 1)[1].strip())
+                length = int(first.split(b":", 1)[1].strip())
             except ValueError:
                 yield first, True
                 continue
             while True:
                 header = stream.readline()
-                if not header or header in ("\n", "\r\n"):
+                if not header or header in (b"\n", b"\r\n"):
                     break
             yield stream.read(length), True
         else:
             yield first.strip(), False
 
 
-def _write_message(stream: IO[str], response: Mapping[str, Any], *, framed: bool) -> None:
-    payload = json.dumps(response, sort_keys=True, separators=(",", ":"))
-    if framed:
-        stream.write(f"Content-Length: {len(payload.encode('utf-8'))}\r\n\r\n{payload}")
-    else:
-        stream.write(payload + "\n")
+def _write_message(stream: IO[Any], response: Mapping[str, Any], *, framed: bool) -> None:
+    payload = json.dumps(response, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    data = (b"Content-Length: %d\r\n\r\n" % len(payload) + payload) if framed else payload + b"\n"
+    if isinstance(stream, io.TextIOBase):
+        buffer = getattr(stream, "buffer", None)
+        if buffer is None:
+            stream.write(data.decode("utf-8"))
+            stream.flush()
+            return
+        stream.flush()
+        buffer.write(data)
+        buffer.flush()
+        return
+    stream.write(data)
     stream.flush()
 
 

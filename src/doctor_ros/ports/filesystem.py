@@ -6,7 +6,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Mapping, Protocol
+from typing import Iterable, Iterator, Mapping, Protocol
 
 
 @dataclass(frozen=True)
@@ -14,9 +14,14 @@ class FileSystemSnapshot:
     """Bytes for workspace files, including Doctor ROS's local state directory."""
 
     files: Mapping[str, bytes]
+    # ``None`` covers the whole workspace; otherwise only these paths are
+    # restored, and a listed path missing from ``files`` did not exist.
+    paths: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "files", dict(self.files))
+        if self.paths is not None:
+            object.__setattr__(self, "paths", tuple(self.paths))
 
 
 class FileSystemAdapter:
@@ -100,10 +105,27 @@ class FileSystemAdapter:
             files[relative] = item.read_bytes()
         return files
 
-    def snapshot(self) -> FileSystemSnapshot:
-        return FileSystemSnapshot(self._snapshot_files())
+    def snapshot(self, paths: Iterable[str | Path] | None = None) -> FileSystemSnapshot:
+        if paths is None:
+            return FileSystemSnapshot(self._snapshot_files())
+        scope = tuple(self._relative(self._resolve(path)) for path in paths)
+        files = {
+            relative: self._resolve(relative).read_bytes()
+            for relative in scope
+            if self._resolve(relative).is_file()
+        }
+        return FileSystemSnapshot(files, paths=scope)
 
     def restore(self, snapshot: FileSystemSnapshot) -> None:
+        if snapshot.paths is not None:
+            for relative in snapshot.paths:
+                if relative in snapshot.files:
+                    self._write_atomic(relative, snapshot.files[relative])
+                else:
+                    target = self._resolve(relative)
+                    if target.is_file():
+                        target.unlink()
+            return
         expected = set(snapshot.files)
         current = {
             self._relative(item)
@@ -133,7 +155,7 @@ class FileSystem(Protocol):
     def write_bytes_atomic(self, path: str | Path, content: bytes) -> None: ...
     def mkdir(self, path: str | Path) -> None: ...
     def walk(self, path: str | Path = ".") -> Iterator[Path]: ...
-    def snapshot(self) -> FileSystemSnapshot: ...
+    def snapshot(self, paths: Iterable[str | Path] | None = None) -> FileSystemSnapshot: ...
     def restore(self, snapshot: FileSystemSnapshot) -> None: ...
 
 
