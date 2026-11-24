@@ -117,7 +117,7 @@ class FleetConfigService:
 
     def _completed_analysis(self, run: _Run) -> Mapping[str, Any] | None:
         analysis = self._json(ANALYSIS_PATH)
-        if not isinstance(analysis, Mapping) or analysis.get("outcome") != "success":
+        if not isinstance(analysis, Mapping) or analysis.get("outcome") not in ("success", "incomplete"):
             run.blocking.append(_diagnostic(
                 "fleet_analysis_incomplete",
                 "run analyze first; fleet configuration requires a completed analysis.",

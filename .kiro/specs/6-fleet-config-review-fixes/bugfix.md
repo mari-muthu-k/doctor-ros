@@ -13,8 +13,8 @@
 #### Acceptance criteria
 
 - With a valid Fleet Interface but no analysis record, the stage commits a `failure`, reports a diagnostic directing the operator to `analyze`, produces no RMF artifacts, and does not rewrite the profile.
-- With an analysis record whose outcome is not successful, behavior is the same.
-- A completed analysis continues through the existing fleet-config flow.
+- With an analysis record whose outcome is neither `success` nor `incomplete`, behavior is the same.
+- A completed analysis (`success` or `incomplete`) continues through the existing fleet-config flow.
 
 ### Unchanged Behavior
 
