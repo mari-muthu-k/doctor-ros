@@ -87,7 +87,7 @@ class StageCommitter:
     contract; on any later failure it remains in the workspace for diagnosis.
     """
 
-    STAGES = frozenset(("analyze", "migrate", "build"))
+    STAGES = frozenset(("analyze", "migrate", "build", "verify"))
 
     def __init__(
         self,
@@ -381,6 +381,14 @@ class StageCommitter:
         source_paths: Sequence[str | Path] = (),
     ) -> StageCommitResult:
         return self.commit(context, "build", outcome, artifacts, source_paths=source_paths)
+
+    def commit_verify(
+        self,
+        context: StageContext,
+        outcome: str,
+        artifacts: Sequence[str | Path],
+    ) -> StageCommitResult:
+        return self.commit(context, "verify", outcome, artifacts)
 
 
 # This alias makes the intent explicit to services that want a small callable seam.

@@ -13,6 +13,30 @@ def to_json(value: Any, *, indent: int | None = None) -> str:
     return json.dumps(value, indent=indent, sort_keys=True, default=_default)
 
 
+def verification_summary(result: Any) -> dict[str, Any] | None:
+    """The verify payload shared by the CLI and MCP adapters."""
+
+    report = getattr(result, "report", None)
+    if report is None:
+        return None
+    return {
+        "overall": report.overall,
+        "deciding_robots": list(report.deciding_robots),
+        "artifact_paths": list(getattr(result, "artifact_paths", ())),
+        "robots": {
+            robot.robot_id: {
+                "overall": robot.overall,
+                "deciding_checks": list(robot.deciding_checks),
+                "checks": {check.check: check.verdict for check in robot.checks},
+                "failures": [failure.to_dict() for check in robot.checks for failure in check.failures],
+                "attempt": robot.attempt,
+                "repair_allowed": robot.repair_allowed,
+            }
+            for robot in report.robots
+        },
+    }
+
+
 def _default(value: Any) -> Any:
     if hasattr(value, "to_dict"):
         return value.to_dict()
