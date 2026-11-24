@@ -1,9 +1,9 @@
 # Tasks
 
-- [ ] 1. Fix replay field-presence comparison (R1)
-  - [ ] 1.1 Add a regression test proving an omitted mapped baseline numeric field fails replay.
-  - [ ] 1.2 Make replay field comparison report omitted expected fields as a hard mismatch.
-  - [ ] 1.3 Run `uv run pytest -q tests/test_verify_compare.py`.
+- [x] 1. Fix replay field-presence comparison (R1)
+  - [x] 1.1 Add a regression test proving an omitted mapped baseline numeric field fails replay.
+  - [x] 1.2 Make replay field comparison report omitted expected fields as a hard mismatch.
+  - [x] 1.3 Run `uv run pytest -q tests/test_verify_compare.py`.
 - [ ] 2. Validate configured scenario maps (R2)
   - [ ] 2.1 Add a regression test proving a configured missing map is an asset-unavailable scenario result.
   - [ ] 2.2 Require a configured map before simulation and report only validated assets.

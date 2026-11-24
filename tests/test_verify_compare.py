@@ -180,3 +180,15 @@ def test_path_length_order_assets_and_empty_baseline():
                                    assets=("worlds/clinic.sdf", "maps/clinic.yaml"))
     assert with_assets.evidence == (EVIDENCE, "worlds/clinic.sdf", "maps/clinic.yaml")
     assert compare_scenario((), (), Tolerances(), robot_id="r1", evidence_path=EVIDENCE).verdict == "UNRESOLVED"
+
+
+def test_missing_mapped_numeric_field_fails_replay():
+    spec = TopicsSpec("r1", topics=(TopicMapping("/g", "/g2", direction="output"),))
+    baseline = {"/g": (MessageSample(0, 1, {"temperature": 20.0, "pressure": 1.0}),)}
+    observed = {"/g2": (MessageSample(0, 1, {"temperature": 20.0}),)}
+
+    result = compare_replay(spec, baseline, observed, evidence_path=EVIDENCE)
+
+    assert result.verdict == "FAIL"
+    failure = next(item for item in result.failures if item.criterion == "values:/g2")
+    assert "field pressure" in failure.observed

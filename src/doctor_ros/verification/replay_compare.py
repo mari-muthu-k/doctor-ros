@@ -46,7 +46,9 @@ def close(expected: Any, observed: Any, tolerances: Tolerances) -> bool:
 
 
 def first_mismatch(expected: Mapping[str, Any], observed: Mapping[str, Any], tolerances: Tolerances) -> tuple[str, Any, Any] | None:
-    for path in sorted(set(expected) & set(observed)):
+    for path in sorted(expected):
+        if path not in observed:
+            return path, expected[path], None
         if not close(expected[path], observed[path], tolerances):
             return path, expected[path], observed[path]
     return None
