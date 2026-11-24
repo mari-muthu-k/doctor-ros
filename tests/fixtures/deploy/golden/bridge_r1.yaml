@@ -1,0 +1,41 @@
+topics:
+- qos:
+    depth: 1
+    durability: volatile
+    history: keep_last
+    reliability: reliable
+  queue_size: 1
+  topic: /r1/battery
+  type: sensor_msgs/msg/BatteryState
+- qos:
+    depth: 10
+    durability: volatile
+    history: keep_last
+    reliability: reliable
+  queue_size: 10
+  topic: /r1/low_battery
+  type: std_msgs/msg/Bool
+- qos:
+    depth: 10
+    durability: volatile
+    history: keep_last
+    reliability: reliable
+  queue_size: 10
+  topic: /r1/move_base_simple/goal
+  type: geometry_msgs/msg/PoseStamped
+- qos:
+    depth: 10
+    durability: volatile
+    history: keep_last
+    reliability: reliable
+  queue_size: 10
+  topic: /r1/odom
+  type: nav_msgs/msg/Odometry
+- qos:
+    depth: 5
+    durability: volatile
+    history: keep_last
+    reliability: best_effort
+  queue_size: 5
+  topic: /r1/scan
+  type: sensor_msgs/msg/LaserScan
