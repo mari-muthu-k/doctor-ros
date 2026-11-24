@@ -111,11 +111,18 @@ class ArtifactPolicy:
                 "migration/fleet/fleet-config.json",
             }
         ),
+        "report": frozenset({"migration/report.html"}),
     }
     # Verify also writes baseline and per-robot evidence below these directories.
     _VERIFY_PREFIXES: tuple[str, ...] = ("migration/baseline/", "migration/verification/")
     # Fleet config writes the generated Open-RMF tree below this directory.
     _FLEET_CONFIG_PREFIXES: tuple[str, ...] = ("migration/fleet/rmf/",)
+    # Deploy writes nothing outside this directory.
+    _DEPLOY_PREFIXES: tuple[str, ...] = ("migration/deploy/",)
+    # The report step writes only this file; it travels in the commit of the
+    # stage whose outcome it reports.
+    REPORT_PATH = "migration/report.html"
+    REPORTED_STAGES = frozenset(("analyze", "migrate", "build", "verify", "fleet_config", "deploy"))
 
     def normalize(self, path: Path | str) -> str:
         return _normalize_relative_value(path)
@@ -133,6 +140,13 @@ class ArtifactPolicy:
             return False
         if normalized in self._EXACT.get(stage, frozenset()):
             return True
+        if normalized == self.REPORT_PATH:
+            return not source_path and (stage == "report" or stage in self.REPORTED_STAGES)
+        if stage == "deploy":
+            return not source_path and any(
+                normalized.startswith(prefix) and normalized != prefix.rstrip("/")
+                for prefix in self._DEPLOY_PREFIXES
+            )
         if stage == "build" and source_path:
             return (
                 not normalized.startswith("migration/")

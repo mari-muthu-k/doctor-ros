@@ -24,26 +24,21 @@ from doctor_ros.domain.models import (
     BuildRequest,
     Diagnostic,
     MigrationRequest,
-    ScopeStatus,
     ServiceResult,
     StageContext,
 )
+from doctor_ros.domain.deploy import DEPLOY_TARGETS, DeployRequest
 from doctor_ros.domain.fleet_profile import FleetConfigRequest
 from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
-from doctor_ros.serialization import fleet_config_summary, verification_summary
-from doctor_ros.services.analysis import AnalysisService
-from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
-from doctor_ros.services.fleet_config import FleetConfigService
-from doctor_ros.services.migration import MigrationService
-from doctor_ros.services.scope import ScopeStatusProvider
+from doctor_ros.serialization import deploy_summary, fleet_config_summary, verification_summary
+from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE
 from doctor_ros.services.staging import StageContextError, StageContextLoader
-from doctor_ros.services.verify import VerifyService
+from doctor_ros.services.wiring import create_service_bundle
 
 
 TOOL_NAMES = ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-_SCOPE_TO_CLI = {"deploy": "deploy"}
 
 
 @dataclass
@@ -53,9 +48,12 @@ class ServiceContainer:
     analysis: Any
     migration: Any
     build: Any
-    scope: Any
+    # No tool returns a scope status any more; the slot keeps the positional
+    # container layout of earlier callers.
+    scope: Any = None
     verify: Any = None
     fleet_config: Any = None
+    deploy: Any = None
 
 
 @dataclass(frozen=True)
@@ -89,9 +87,15 @@ _COMMON_PROPERTIES: dict[str, Any] = {
 }
 
 
-def _schema(*, build: bool = False, scope: bool = False, verify: bool = False,
-            fleet_config: bool = False) -> dict[str, Any]:
+def _schema(*, build: bool = False, verify: bool = False, fleet_config: bool = False,
+            deploy: bool = False) -> dict[str, Any]:
     properties: dict[str, Any] = dict(_COMMON_PROPERTIES)
+    if deploy:
+        properties["target"] = {
+            "type": "string", "enum": list(DEPLOY_TARGETS), "default": "site",
+            "description": "Deployment target. 'site' writes on-site rollout files; 'aws' is not supported yet "
+                           "and is rejected without writing anything.",
+        }
     if fleet_config:
         properties["config_paths"] = {
             "type": "array", "items": {"type": "string"},
@@ -140,7 +144,14 @@ _TOOL_DEFINITIONS = (
         "rules in migration/fleet/assumptions.md.",
         _schema(fleet_config=True),
     ),
-    ToolDefinition("deploy", "Return the deterministic foundation scope status for deploy.", _schema(scope=True)),
+    ToolDefinition(
+        "deploy",
+        "Write on-site rollout files under migration/deploy/ for robots with a PASS or PARTIAL verify verdict "
+        "and a fresh successful fleet_config: a ros1_bridge mapping for robots still on ROS 1, DDS discovery and "
+        "domain settings, QoS profiles, a one-robot-at-a-time rollout plan with rollback and the simulated fleet "
+        "demo. It only writes files. Target aws is not supported yet.",
+        _schema(deploy=True),
+    ),
 )
 _TOOL_BY_NAME = {tool.name: tool for tool in _TOOL_DEFINITIONS}
 
@@ -148,15 +159,7 @@ _TOOL_BY_NAME = {tool.name: tool for tool in _TOOL_DEFINITIONS}
 def create_services(repository_root: Path) -> ServiceContainer:
     """Create an isolated service graph for a single request."""
 
-    git = GitRepositoryAdapter(repository_root)
-    return ServiceContainer(
-        analysis=AnalysisService(git),
-        migration=MigrationService(git),
-        build=BuildService(git),
-        scope=ScopeStatusProvider(),
-        verify=VerifyService(git),
-        fleet_config=FleetConfigService(git),
-    )
+    return ServiceContainer(**create_service_bundle(GitRepositoryAdapter(repository_root)))
 
 
 def _jsonable(value: Any) -> Any:
@@ -176,9 +179,9 @@ def _service(container: Any, name: str) -> Any:
         "analysis": ("analysis", "analysis_service"),
         "migration": ("migration", "migration_service"),
         "build": ("build", "build_service"),
-        "scope": ("scope", "scope_provider"),
         "verify": ("verify", "verify_service"),
         "fleet_config": ("fleet_config", "fleet_config_service"),
+        "deploy": ("deploy", "deploy_service"),
     }
     if isinstance(container, Mapping):
         for alias in aliases[name]:
@@ -254,8 +257,7 @@ def _validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
     allowed = set(_TOOL_BY_NAME[name].input_schema.get("properties", {}))
     # ``repository_root`` and ``repo`` are harmless aliases for clients that
     # use the domain request field rather than the CLI spelling.
-    if name not in _SCOPE_TO_CLI:
-        allowed.update({"repository_root", "repo"})
+    allowed.update({"repository_root", "repo"})
     unknown = sorted(set(arguments) - allowed)
     if unknown:
         raise MCPError(-32602, f"unknown tool argument: {unknown[0]}")
@@ -290,6 +292,9 @@ def _service_payload(tool_name: str, result: Any) -> dict[str, Any]:
     fleet_summary = fleet_config_summary(result)
     if fleet_summary is not None:
         payload["fleet_config"] = fleet_summary
+    deploy = deploy_summary(result)
+    if deploy is not None:
+        payload["deploy"] = deploy
     return payload
 
 
@@ -333,20 +338,11 @@ def _verify_request(root: Path, context: StageContext, args: Mapping[str, Any]) 
     )
 
 
-def _scope_payload(tool_name: str, status: ScopeStatus) -> dict[str, Any]:
-    cli_command = _SCOPE_TO_CLI[tool_name]
-    scope_status = status.to_dict()
-    return {
-        "command": cli_command,
-        "tool": tool_name,
-        "outcome": "success",
-        "completed": True,
-        "scope_status": scope_status,
-        "diagnostics": [],
-        "migration_branch": None,
-        "committed": False,
-        "data": {"scope_status": scope_status},
-    }
+def _deploy_target(args: Mapping[str, Any]) -> str:
+    target = args.get("target", "site")
+    if target not in DEPLOY_TARGETS:
+        raise MCPError(-32602, "target must be site or aws")
+    return target
 
 
 def dispatch_tool(
@@ -356,29 +352,17 @@ def dispatch_tool(
     *,
     service_factory: Callable[[Path], Any] | None = None,
 ) -> dict[str, Any]:
-    """Dispatch one tool directly to a shared service or scope provider."""
+    """Dispatch one tool directly to a shared service."""
 
     if name not in _TOOL_BY_NAME:
         raise MCPError(-32602, f"unknown tool: {name}")
     args = _validate_arguments(name, arguments)
-    if name in _SCOPE_TO_CLI:
-        container = services
-        if container is None:
-            container = ServiceContainer(None, None, None, ScopeStatusProvider())
-        status_method = getattr(_service(container, "scope"), "status", None)
-        if status_method is None:
-            raise MCPError(-32603, "scope status provider does not implement status()")
-        status = status_method(_SCOPE_TO_CLI[name])
-        if not isinstance(status, ScopeStatus):
-            if isinstance(status, Mapping):
-                status = ScopeStatus(**status)
-            else:
-                raise MCPError(-32603, "scope status provider returned an invalid result")
-        return _scope_payload(name, status)
-
     root = _repository_root(args)
     container = services if services is not None else (service_factory or create_services)(root)
-    if name == "analyze":
+    if name == "deploy" and _deploy_target(args) == "aws":
+        # Rejected before any state, Git or file access: aws is F9 (Spec 5).
+        result = _service(container, "deploy").deploy(DeployRequest(None, "aws"))
+    elif name == "analyze":
         result = _service(container, "analysis").analyze(
             AnalysisRequest(root, _optional_branch(args), _optional_string(args, "robot_id"))
         )
@@ -395,6 +379,8 @@ def dispatch_tool(
             result = _service(container, "verify").verify(_verify_request(root, context, args))
         elif name == "fleet_config":
             result = _service(container, "fleet_config").fleet_config(_fleet_config_request(context, args))
+        elif name == "deploy":
+            result = _service(container, "deploy").deploy(DeployRequest(context, _deploy_target(args)))
         else:
             runtime = args.get("runtime", "docker")
             image = args.get("image", DEFAULT_JAZZY_IMAGE)

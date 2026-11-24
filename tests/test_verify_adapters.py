@@ -144,10 +144,11 @@ def test_no_separate_baseline_command_or_tool_and_surfaces_are_unchanged():
         build_parser().parse_args(["record-baseline"])
 
 
-def test_scope_commands_still_return_the_scope_status(tmp_path):
-    payload = dispatch_tool("deploy", {})
-    assert payload["scope_status"]["status"] == "out_of_scope_for_current_spec"
-    assert main(["deploy", "--repository", str(tmp_path), "--json"]) == 0
+def test_deploy_no_longer_returns_the_scope_status(tmp_path):
+    (tmp_path / ".git").mkdir()
+    payload = dispatch_tool("deploy", {"repository": str(tmp_path), "target": "aws"})
+    assert "scope_status" not in payload and payload["diagnostics"][0]["code"] == "deploy_target_unsupported"
+    assert main(["deploy", "--repository", str(tmp_path), "--target", "aws", "--json"]) == 1
 
 
 def test_invalid_mcp_arguments_are_rejected(tmp_path):

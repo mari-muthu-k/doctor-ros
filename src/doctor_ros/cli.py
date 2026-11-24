@@ -21,25 +21,20 @@ from doctor_ros.domain.models import (
     BuildRequest,
     Diagnostic,
     MigrationRequest,
-    ScopeStatus,
     ServiceResult,
     StageContext,
 )
+from doctor_ros.domain.deploy import DEPLOY_TARGETS, DeployRequest
 from doctor_ros.domain.fleet_profile import FleetConfigRequest
 from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
-from doctor_ros.serialization import fleet_config_summary, to_json, verification_summary
-from doctor_ros.services.analysis import AnalysisService
-from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
-from doctor_ros.services.fleet_config import FleetConfigService
-from doctor_ros.services.migration import MigrationService
-from doctor_ros.services.scope import ScopeStatusProvider
+from doctor_ros.serialization import deploy_summary, fleet_config_summary, to_json, verification_summary
+from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE
 from doctor_ros.services.staging import StageContextError, StageContextLoader
-from doctor_ros.services.verify import VerifyService
+from doctor_ros.services.wiring import create_service_bundle
 
 COMMANDS = ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
-SCOPE_COMMANDS = frozenset(("deploy",))
 
 
 class CliError(ValueError):
@@ -58,9 +53,12 @@ class ServiceContainer:
     analysis: Any
     migration: Any
     build: Any
-    scope: Any
+    # No command returns a scope status any more; the slot keeps the
+    # positional container layout of earlier callers.
+    scope: Any = None
     verify: Any = None
     fleet_config: Any = None
+    deploy: Any = None
 
 
 @dataclass(frozen=True)
@@ -142,7 +140,11 @@ def build_parser() -> argparse.ArgumentParser:
              "(repeatable; repository-relative; never parsed by Doctor ROS)",
     )
 
-    _add_command_parser(subparsers, "deploy")
+    deploy = _add_command_parser(subparsers, "deploy")
+    deploy.add_argument(
+        "--target", choices=DEPLOY_TARGETS, default="site",
+        help="deployment target (default: site; aws is not supported yet and is rejected)",
+    )
     return parser
 
 
@@ -215,28 +217,19 @@ def _parse_environment(values: Sequence[str]) -> dict[str, str]:
 def create_services(repository_root: Path) -> ServiceContainer:
     """Construct an isolated service graph for one command invocation."""
 
-    git = GitRepositoryAdapter(repository_root)
-    # The three services receive independent orchestration objects but share no
-    # mutable adapter state across CLI invocations.  Each call creates all of
-    # them anew, which is important for repeatable in-process invocations.
-    return ServiceContainer(
-        analysis=AnalysisService(git),
-        migration=MigrationService(git),
-        build=BuildService(git),
-        scope=ScopeStatusProvider(),
-        verify=VerifyService(git),
-        fleet_config=FleetConfigService(git),
-    )
+    # Each call creates every service anew and shares no mutable adapter state
+    # across CLI invocations, which keeps in-process invocations repeatable.
+    return ServiceContainer(**create_service_bundle(GitRepositoryAdapter(repository_root)))
 
 
 def _service(container: Any, name: str) -> Any:
     if isinstance(container, Mapping):
-        aliases = {"analysis": ("analysis", "analysis_service"), "migration": ("migration", "migration_service"), "build": ("build", "build_service"), "scope": ("scope", "scope_provider"), "verify": ("verify", "verify_service"), "fleet_config": ("fleet_config", "fleet_config_service")}
+        aliases = {"analysis": ("analysis", "analysis_service"), "migration": ("migration", "migration_service"), "build": ("build", "build_service"), "verify": ("verify", "verify_service"), "fleet_config": ("fleet_config", "fleet_config_service"), "deploy": ("deploy", "deploy_service")}
         for key in aliases[name]:
             if key in container:
                 return container[key]
         raise CliError(f"service container is missing {name}")
-    for key in (name, f"{name}_service", "scope_provider" if name == "scope" else name):
+    for key in (name, f"{name}_service"):
         if hasattr(container, key):
             return getattr(container, key)
     raise CliError(f"service container is missing {name}")
@@ -302,38 +295,14 @@ def _service_payload(command: str, result: Any) -> tuple[dict[str, Any], int, tu
     fleet_summary = fleet_config_summary(result)
     if fleet_summary is not None:
         payload["fleet_config"] = fleet_summary
+    deploy = deploy_summary(result)
+    if deploy is not None:
+        payload["deploy"] = deploy
     errors = tuple(
         str(item.get("message", item)) if isinstance(item, Mapping) else str(item)
         for item in diagnostics
     )
     return payload, 0 if outcome == "success" else 1, errors
-
-
-def _scope_payload(command: str, status: ScopeStatus) -> CLIResult:
-    payload = {
-        "command": command,
-        "outcome": "success",
-        "completed": True,
-        "scope_status": status.to_dict(),
-        "diagnostics": [],
-        "migration_branch": None,
-        "committed": False,
-        "data": {"scope_status": status.to_dict()},
-    }
-    return CLIResult(command, 0, payload)
-
-
-def _scope_status(provider: Any, command: str) -> ScopeStatus:
-    method = getattr(provider, "status", None) or getattr(provider, "get_status", None)
-    if method is None:
-        raise CliError("scope status provider does not implement status()")
-    status = method(command)
-    if not isinstance(status, ScopeStatus):
-        if isinstance(status, Mapping):
-            status = ScopeStatus(**status)
-        else:
-            raise CliError("scope status provider returned an invalid result")
-    return status
 
 
 def dispatch(
@@ -352,13 +321,7 @@ def dispatch(
     try:
         _validate_branch(getattr(arguments, "branch", None))
         repository_value = getattr(arguments, "repository", ".")
-        if command in SCOPE_COMMANDS and services is None:
-            # Scope status is deliberately repository-independent.  Keep the
-            # path for service-factory compatibility, but do not require a
-            # checkout or inspect Git for deploy.
-            root = Path(repository_value).expanduser().resolve()
-        else:
-            root = _repository_root(repository_value) if services is None else Path(repository_value).expanduser().resolve()
+        root = _repository_root(repository_value) if services is None else Path(repository_value).expanduser().resolve()
         state = _state_path(root, getattr(arguments, "state", None))
         if services is None:
             services = (service_factory or create_services)(root)
@@ -434,8 +397,19 @@ def dispatch(
             request = FleetConfigRequest(context, tuple(getattr(arguments, "config_paths", None) or ()))
             result = _service(services, "fleet_config").fleet_config(request)
         else:
-            # Scope commands do not fall through to a service operation.
-            return _scope_payload(command, _scope_status(_service(services, "scope"), command))
+            target = getattr(arguments, "target", "site")
+            if target == "aws":
+                # Rejected before any state, Git or file access: aws is F9 (Spec 5).
+                result = _service(services, "deploy").deploy(DeployRequest(None, "aws"))
+            else:
+                context = _load_context(root, state)
+                branch = getattr(arguments, "branch", None)
+                if branch is not None and branch != context.migration_branch:
+                    raise CliError(
+                        "--branch for deploy must match the recorded migration branch",
+                        code="invalid_branch",
+                    )
+                result = _service(services, "deploy").deploy(DeployRequest(context, target))
 
         payload, exit_code, errors = _service_payload(command, result)
         return CLIResult(command, exit_code, payload, errors)
@@ -468,8 +442,18 @@ def _write_result(result: CLIResult, *, output: str, json_output: bool) -> None:
             sys.stdout.write("completed: true\n")
         else:
             sys.stdout.write("completed: false\n")
-        if "scope_status" in result.payload:
-            sys.stdout.write(f"scope_status: {result.payload['scope_status']['status']}\n")
+        if "deploy" in result.payload:
+            summary = result.payload["deploy"]
+            sys.stdout.write(f"target: {summary['target']}\n")
+            for gate in summary["gates"]:
+                eligible = "eligible" if gate["eligible"] else f"blocked ({gate['reason']})"
+                sys.stdout.write(f"{gate['robot_id']}: {gate['verdict']} {gate['stack']} {eligible}\n")
+            for step in summary["rollout"]:
+                sys.stdout.write(f"step {step['index']}: switch {step['robot_id']}\n")
+            for item in summary["unsupported"]:
+                sys.stdout.write(f"unsupported: {item['robot_id']}: {item['name']}: {item['reason']}\n")
+            for path in [*summary["generated"], *summary["artifact_paths"]]:
+                sys.stdout.write(f"artifact: {path}\n")
         elif "verification" in result.payload:
             summary = result.payload["verification"]
             sys.stdout.write(f"overall: {summary['overall']}\n")
@@ -526,7 +510,6 @@ __all__ = [
     "COMMANDS",
     "CLIResult",
     "ServiceContainer",
-    "ScopeStatusProvider",
     "build_parser",
     "create_services",
     "dispatch",

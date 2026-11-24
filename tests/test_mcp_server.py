@@ -64,12 +64,18 @@ def test_dispatch_calls_only_the_matching_service_without_cli():
     assert not migration.calls and not build.calls and not scope.calls
 
 
-def test_scope_deploy_maps_to_shared_provider_and_is_repeatable():
+def test_deploy_maps_to_the_shared_deploy_service_and_aws_is_rejected_repeatably():
+    from doctor_ros.services.deploy import DeployService
+    from fakes.verify import FakeGit
+
     container, _, _, _, scope = services()
-    first = dispatch_tool("deploy", {}, container)
-    second = dispatch_tool("deploy", {}, container)
-    assert first == second
-    assert scope.calls == ["deploy", "deploy"]
+    git = FakeGit(Path("."))
+    container.deploy = DeployService(git)
+    first = dispatch_tool("deploy", {"target": "aws"}, container)
+    second = dispatch_tool("deploy", {"target": "aws"}, container)
+    assert first == second and first["outcome"] == "failure" and first["tool"] == "deploy"
+    assert first["diagnostics"][0]["code"] == "deploy_target_unsupported" and "scope_status" not in first
+    assert not scope.calls and git.messages == []
 
 
 def test_default_dispatch_creates_fresh_service_graph_per_request(tmp_path: Path):
@@ -172,12 +178,13 @@ def test_installed_wheel_resource_and_repository_independent_cli(tmp_path: Path)
         check=False,
     )
     assert resource.returncode == 0, resource.stderr
+    (tmp_path / ".git").mkdir()
     cli = subprocess.run(
-        ["uvx", "--from", str(wheel), "doctor-ros", "deploy", "--json"],
+        ["uvx", "--from", str(wheel), "doctor-ros", "deploy", "--target", "aws", "--json"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert cli.returncode == 0, cli.stderr
-    assert '"status": "out_of_scope_for_current_spec"' in cli.stdout
+    assert cli.returncode == 1, cli.stderr
+    assert '"code": "deploy_target_unsupported"' in cli.stdout
