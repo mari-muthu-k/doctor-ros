@@ -1,0 +1,13 @@
+fleet:
+  topology: shared_ros_master
+  robots:
+    - id: meal_bot
+      namespace: /meal_bot
+      topics:
+        - {name: /meal_bot/odom, type: nav_msgs/Odometry}
+        - {name: /meal_bot/battery, type: sensor_msgs/BatteryState}
+    - id: linen_bot
+      namespace: /linen_bot
+      topics:
+        - {name: /linen_bot/odom, type: nav_msgs/Odometry}
+        - {name: /linen_bot/battery, type: sensor_msgs/BatteryState}

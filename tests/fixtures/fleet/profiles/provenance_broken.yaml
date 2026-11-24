@@ -1,0 +1,14 @@
+# The east waypoint claims a mission file that does not exist in the repository.
+schema: doctor-ros/fleet-profile
+version: 1
+robots:
+  - id: meal_bot
+    navigation_stack: {value: ros1_move_base, provenance: inferred, source: "migration/fleet/fleet-interface.yaml#robots/meal_bot"}
+  - id: linen_bot
+    navigation_stack: {value: ros1_move_base, provenance: inferred}
+maps:
+  levels:
+    - {value: {name: L1, map_file: maps/ward.yaml, elevation: 0.0}, provenance: inferred, source: maps/ward.yaml}
+traffic:
+  waypoints:
+    - {value: {name: east, level: L1, x: 9.0, y: 4.5}, provenance: inferred, source: config/missions/missing.yaml}

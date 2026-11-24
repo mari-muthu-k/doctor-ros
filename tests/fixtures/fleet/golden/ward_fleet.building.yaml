@@ -1,0 +1,143 @@
+coordinate_system: cartesian_meters
+levels:
+  L1:
+    doors:
+    - - 5
+      - 6
+      - motion_axis:
+        - 1
+        - start
+        motion_degrees:
+        - 3
+        - 90.0
+        motion_direction:
+        - 2
+        - 1
+        name:
+        - 1
+        - ward_door
+        type:
+        - 1
+        - hinged
+    drawing:
+      filename: maps/L1.pgm
+    elevation: 0.0
+    lanes:
+    - - 1
+      - 2
+      - bidirectional:
+        - 4
+        - true
+        graph_idx:
+        - 2
+        - 0
+        orientation:
+        - 1
+        - ''
+        speed_limit:
+        - 3
+        - 0.0
+    - - 2
+      - 0
+      - bidirectional:
+        - 4
+        - true
+        graph_idx:
+        - 2
+        - 0
+        orientation:
+        - 1
+        - ''
+        speed_limit:
+        - 3
+        - 0.0
+    - - 3
+      - 1
+      - bidirectional:
+        - 4
+        - true
+        graph_idx:
+        - 2
+        - 0
+        orientation:
+        - 1
+        - ''
+        speed_limit:
+        - 3
+        - 0.5
+    - - 4
+      - 1
+      - bidirectional:
+        - 4
+        - false
+        graph_idx:
+        - 2
+        - 0
+        orientation:
+        - 1
+        - ''
+        speed_limit:
+        - 3
+        - 0.0
+    - - 4
+      - 3
+      - bidirectional:
+        - 4
+        - true
+        graph_idx:
+        - 2
+        - 0
+        orientation:
+        - 1
+        - ''
+        speed_limit:
+        - 3
+        - 0.0
+    vertices:
+    - - 9.0
+      - 4.5
+      - 0.0
+      - east
+      - is_charger:
+        - 4
+        - false
+    - - 5.0
+      - 1.0
+      - 0.0
+      - hall
+      - is_charger:
+        - 4
+        - false
+    - - 9.0
+      - 1.0
+      - 0.0
+      - linen_bot_charger
+      - is_charger:
+        - 4
+        - true
+    - - 1.0
+      - 1.0
+      - 0.0
+      - meal_bot_charger
+      - is_charger:
+        - 4
+        - true
+    - - 1.0
+      - 4.5
+      - 0.0
+      - west
+      - is_charger:
+        - 4
+        - false
+    - - 7.0
+      - 1.5
+      - 0.0
+      - ''
+      - {}
+    - - 7.0
+      - 0.5
+      - 0.0
+      - ''
+      - {}
+lifts: {}
+name: ward_fleet
