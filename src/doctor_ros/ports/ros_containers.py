@@ -256,7 +256,8 @@ class JazzySimRunner(_SessionAdapter):
         scenario = plan.scenario
         if scenario is not None and scenario.goals:
             required = scenario.assets("harmonic")
-            missing = _missing_assets(Path(plan.workspace), required, ("world", "robot_model"))
+            required_names = ("world", "robot_model") + (("map",) if scenario.map else ())
+            missing = _missing_assets(Path(plan.workspace), required, required_names)
             if missing:
                 navigation = Unavailable("asset", "missing scenario assets: " + "; ".join(missing))
             else:

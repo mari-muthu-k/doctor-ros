@@ -174,3 +174,18 @@ def test_missing_assets_and_no_scenario_or_bag(tmp_path):
     result = JazzySimRunner(bare).run(_plan(tmp_path / "c", scenario=None, input_bag=None))
     assert isinstance(result.navigation, Unavailable) and result.navigation.dependency == "baseline"
     assert isinstance(result.output_bag, Unavailable) and result.output_bag.dependency == "baseline"
+
+
+def test_configured_missing_map_is_an_unavailable_asset(tmp_path):
+    plan = _plan(tmp_path)
+    (plan.workspace / "maps/clinic.yaml").unlink()
+    runtime = RecordingRuntime()
+    _simulate(runtime, plan.output_dir)
+
+    observation = JazzySimRunner(runtime).run(plan)
+
+    assert isinstance(observation.navigation, Unavailable)
+    assert observation.navigation.dependency == "asset"
+    assert "maps/clinic.yaml" in observation.navigation.detail
+    assert observation.loaded_assets == ()
+    assert not any("nav2_bringup" in command for command in runtime.commands)
