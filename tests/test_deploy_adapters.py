@@ -65,6 +65,23 @@ def test_property_12_cli_and_mcp_send_equal_requests_and_emit_equal_payloads(tmp
         assert cli_payload[key] == mcp_payload[key]
 
 
+def test_aws_rejection_ignores_nonexistent_state_consistently(tmp_path, capsys):
+    root = _repo(tmp_path)
+    missing_state = root / "missing-state.yaml"
+    via_cli, via_mcp = RecordingDeploy(), RecordingDeploy()
+
+    code = main(["deploy", "--repository", str(root), "--target", "aws", "--state", str(missing_state), "--json"],
+                services=_cli_services(via_cli))
+    cli_payload = json.loads(capsys.readouterr().out)
+    mcp_payload = dispatch_tool("deploy", {"repository": str(root), "target": "aws", "state": str(missing_state)},
+                                _mcp_services(via_mcp))
+
+    assert code == 0
+    assert via_cli.requests == via_mcp.requests == [via_cli.requests[0]]
+    assert via_cli.requests[0].context is None
+    assert cli_payload["deploy"] == mcp_payload["deploy"]
+
+
 def test_exit_code_is_zero_only_for_success(tmp_path):
     root = _repo(tmp_path)
     for outcome, code in (("success", 0), ("incomplete", 1), ("failure", 1)):

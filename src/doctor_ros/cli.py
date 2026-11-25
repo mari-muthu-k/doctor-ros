@@ -322,7 +322,8 @@ def dispatch(
         _validate_branch(getattr(arguments, "branch", None))
         repository_value = getattr(arguments, "repository", ".")
         root = _repository_root(repository_value) if services is None else Path(repository_value).expanduser().resolve()
-        state = _state_path(root, getattr(arguments, "state", None))
+        target = getattr(arguments, "target", "site") if command == "deploy" else None
+        state = None if target == "aws" else _state_path(root, getattr(arguments, "state", None))
         if services is None:
             services = (service_factory or create_services)(root)
 
