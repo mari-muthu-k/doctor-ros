@@ -167,6 +167,22 @@ class ImagePreparer:
         return False
 
 
+DEFAULT_RMF_DEMO_IMAGE = "doctor-ros-rmf-demo:latest"
+DEFAULT_ROS1_BRIDGE_IMAGE = "doctor-ros-ros1-bridge:latest"
+RMF_DEMO_DOCKERFILE = "rmf-demo.Dockerfile"
+ROS1_BRIDGE_DOCKERFILE = "ros1-bridge.Dockerfile"
+
+
+def rmf_demo_preparer(stage: str = "deploy") -> ImagePreparer:
+    return ImagePreparer(RMF_DEMO_DOCKERFILE, {DEFAULT_RMF_DEMO_IMAGE, "doctor-ros-rmf-demo"},
+                         stage=stage, label="Open-RMF demo")
+
+
+def ros1_bridge_preparer(stage: str = "deploy") -> ImagePreparer:
+    return ImagePreparer(ROS1_BRIDGE_DOCKERFILE, {DEFAULT_ROS1_BRIDGE_IMAGE, "doctor-ros-ros1-bridge"},
+                         stage=stage, label="ros1_bridge")
+
+
 def noetic_preparer(stage: str = "verify") -> ImagePreparer:
     return ImagePreparer(NOETIC_DOCKERFILE, {DEFAULT_NOETIC_IMAGE, "doctor-ros-noetic"}, stage=stage, label="Noetic")
 
@@ -179,8 +195,12 @@ def jazzy_sim_preparer(stage: str = "verify") -> ImagePreparer:
 __all__ = [
     "DEFAULT_JAZZY_SIM_IMAGE",
     "DEFAULT_NOETIC_IMAGE",
+    "DEFAULT_RMF_DEMO_IMAGE",
+    "DEFAULT_ROS1_BRIDGE_IMAGE",
     "ImagePreparer",
     "jazzy_sim_preparer",
     "noetic_preparer",
     "process_data",
+    "rmf_demo_preparer",
+    "ros1_bridge_preparer",
 ]

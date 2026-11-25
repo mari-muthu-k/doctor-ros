@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 from doctor_ros.domain.models import Diagnostic, SetupState, StageCommitResult, StageContext
 from doctor_ros.domain.paths import ArtifactPolicy, ArtifactPolicyViolation, normalize_repository_relative_path
@@ -87,17 +87,21 @@ class StageCommitter:
     contract; on any later failure it remains in the workspace for diagnosis.
     """
 
-    STAGES = frozenset(("analyze", "migrate", "build", "verify", "fleet_config"))
+    STAGES = frozenset(("analyze", "migrate", "build", "verify", "fleet_config", "deploy"))
     # These stages may only commit pending paths inside their own allow-list.
-    _BOUNDED_PENDING_STAGES = frozenset(("verify", "fleet_config"))
+    _BOUNDED_PENDING_STAGES = frozenset(("verify", "fleet_config", "deploy"))
 
     def __init__(
         self,
         git: GitRepository,
         policy: ArtifactPolicy | None = None,
+        *,
+        report_refresher: Any = None,
     ):
         self.git = git
         self.policy = policy or ArtifactPolicy()
+        # Optional: regenerates migration/report.html into each stage commit.
+        self.report_refresher = report_refresher
 
     @staticmethod
     def _diagnostic(code: str, message: str, *, stage: str, **kwargs) -> Diagnostic:
@@ -220,12 +224,61 @@ class StageCommitter:
         *,
         source_paths: Sequence[str | Path] = (),
     ) -> StageCommitResult:
-        """Commit a stage outcome and return diagnostics without discarding work."""
+        """Commit a stage outcome and return diagnostics without discarding work.
+
+        With a report refresher, ``migration/report.html`` is regenerated for
+        this outcome and committed with it. A report problem never changes the
+        stage outcome; it is recorded in ``data["report"]``.
+        """
 
         self._validate_stage(stage)
         if outcome not in ("success", "failure", "incomplete"):
             raise ValueError(f"unsupported stage outcome: {outcome}")
+        if self.report_refresher is None or stage not in self.policy.REPORTED_STAGES:
+            return self._commit(context, stage, outcome, artifacts, source_paths=source_paths)
 
+        branch_result = self._ensure_migration_branch(context, stage)
+        if branch_result is not None:
+            return branch_result
+        try:
+            report = self.report_refresher.refresh(stage, outcome)
+        except Exception as exc:  # the report must never break a stage commit
+            report = None
+            report_data = {"path": self.policy.REPORT_PATH, "changed": False,
+                           "code": "report_refresh_failed", "cause": str(exc)}
+        paths = tuple(artifacts) + ((self.policy.REPORT_PATH,) if report is not None and report.changed else ())
+        result = self._commit(context, stage, outcome, paths, source_paths=source_paths)
+        if report is not None:
+            if report.changed and not result.committed:
+                self.report_refresher.restore(report)
+                try:
+                    self.git.unstage((self.policy.REPORT_PATH,))
+                except Exception as exc:
+                    report_data = {**report.to_dict(), "changed": False, "code": "report_refresh_failed",
+                                   "cause": f"the stage commit failed; the previous report was restored but "
+                                            f"its staged entry could not be restored: {exc}"}
+                else:
+                    report_data = {**report.to_dict(), "changed": False, "code": "report_refresh_failed",
+                                   "cause": "the stage commit failed; the previous report was restored"}
+            else:
+                report_data = report.to_dict()
+        return StageCommitResult(
+            outcome=result.outcome,
+            diagnostics=result.diagnostics,
+            migration_branch=result.migration_branch,
+            committed=result.committed,
+            data={**dict(result.data), "report": report_data},
+        )
+
+    def _commit(
+        self,
+        context: StageContext,
+        stage: str,
+        outcome: str,
+        artifacts: Sequence[str | Path] = (),
+        *,
+        source_paths: Sequence[str | Path] = (),
+    ) -> StageCommitResult:
         branch_result = self._ensure_migration_branch(context, stage)
         if branch_result is not None:
             return branch_result
@@ -410,6 +463,14 @@ class StageCommitter:
         artifacts: Sequence[str | Path],
     ) -> StageCommitResult:
         return self.commit(context, "fleet_config", outcome, artifacts)
+
+    def commit_deploy(
+        self,
+        context: StageContext,
+        outcome: str,
+        artifacts: Sequence[str | Path],
+    ) -> StageCommitResult:
+        return self.commit(context, "deploy", outcome, artifacts)
 
 
 # This alias makes the intent explicit to services that want a small callable seam.

@@ -1,0 +1,72 @@
+schema_version: 1
+robot_id: meal_bot
+launch:
+  ros1: null
+  ros2: null
+odometry_topic: null
+node_map: {}
+topics:
+- ros1_name: /meal_bot/battery
+  ros2_name: /meal_bot/battery
+  ros1_type: sensor_msgs/BatteryState
+  ros2_type: sensor_msgs/msg/BatteryState
+  direction: output
+  kind: topic
+  semantic: null
+  field_map: {}
+  rule_id: null
+  expected_qos:
+    reliability: RELIABLE
+    durability: VOLATILE
+    history: KEEP_LAST
+    depth: '1'
+- ros1_name: /meal_bot/cmd
+  ros2_name: /meal_bot/cmd
+  ros1_type: fleet_msgs/Command
+  ros2_type: ''
+  direction: input
+  kind: topic
+  semantic: null
+  field_map: {}
+  rule_id: null
+  expected_qos: {}
+- ros1_name: /meal_bot/low_battery
+  ros2_name: /meal_bot/battery_low
+  ros1_type: std_msgs/Bool
+  ros2_type: std_msgs/msg/Bool
+  direction: output
+  kind: topic
+  semantic: null
+  field_map: {}
+  rule_id: null
+  expected_qos: {}
+- ros1_name: /meal_bot/move_base
+  ros2_name: /meal_bot/navigate_to_pose
+  ros1_type: move_base_msgs/MoveBaseAction
+  ros2_type: nav2_msgs/action/NavigateToPose
+  direction: input
+  kind: action
+  semantic: target_pose
+  field_map: {}
+  rule_id: null
+  expected_qos: {}
+- ros1_name: /meal_bot/scan
+  ros2_name: /meal_bot/scan
+  ros1_type: sensor_msgs/LaserScan
+  ros2_type: ''
+  direction: output
+  kind: topic
+  semantic: null
+  field_map: {}
+  rule_id: null
+  expected_qos: {}
+tolerances:
+  numeric_abs: 1.0e-06
+  numeric_rel: 0.001
+  count_abs: 0
+  path_length_rel: 0.25
+  time_to_goal_rel: 0.5
+  latency_ms: 200.0
+  ignore_fields:
+  - header.stamp
+  - header.seq

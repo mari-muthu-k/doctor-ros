@@ -100,8 +100,9 @@ def test_analyze_then_fleet_config_skeleton_fill_success_and_failure(tmp_path, c
     assumptions = (root / "migration/fleet/assumptions.md").read_text(encoding="utf-8")
     assert "lane_crosses_occupied" in assumptions and "Outcome: **failure**" in assumptions
 
-    # Deploy keeps the scope status; the source branch and the fixture are untouched.
-    assert _run(root, capsys, "deploy")[1]["scope_status"]["status"] == "out_of_scope_for_current_spec"
+    # Deploy no longer reports a scope status; aws is rejected and the source branch and the fixture are untouched.
+    rejected = _run(root, capsys, "deploy", "--target", "aws")[1]
+    assert "scope_status" not in rejected and rejected["diagnostics"][0]["code"] == "deploy_target_unsupported"
     assert _git(root, "rev-parse", "--abbrev-ref", "HEAD") == "ros2-jazzy"
     _git(root, "checkout", "-q", "main")
     assert _git(root, "rev-parse", "HEAD") == source_head

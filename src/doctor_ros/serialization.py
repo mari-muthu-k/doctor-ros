@@ -54,6 +54,24 @@ def fleet_config_summary(result: Any) -> dict[str, Any] | None:
     }
 
 
+def deploy_summary(result: Any) -> dict[str, Any] | None:
+    """The deploy payload shared by the CLI and MCP adapters."""
+
+    from doctor_ros.domain.deploy import DeployResult
+
+    if not isinstance(result, DeployResult):
+        return None
+    return {
+        "target": result.target,
+        "gates": [gate.to_dict() for gate in result.gates],
+        "rollout": [step.to_dict() for step in result.rollout],
+        "generated": list(result.generated),
+        "unsupported": [item.to_dict() for item in result.unsupported],
+        "artifact_paths": list(result.artifact_paths),
+        "report_path": result.report_path,
+    }
+
+
 def _default(value: Any) -> Any:
     if hasattr(value, "to_dict"):
         return value.to_dict()

@@ -109,8 +109,11 @@ def test_analyze_migrate_build_then_verify_on_the_migration_branch(tmp_path, cap
     assert again["verification"] == recorded["verification"]
     assert _git(root, "status", "--porcelain") == ""
 
-    # Deploy still reports its scope status; the source branch is untouched.
-    assert _run(root, factory, capsys, "deploy")[1]["scope_status"]["status"] == "out_of_scope_for_current_spec"
+    # Deploy no longer reports a scope status; aws is rejected and the source branch is untouched.
+    assert main(["deploy", "--repository", str(root), "--target", "aws", "--json"]) == 1
+    rejected = json.loads(capsys.readouterr().out)
+    assert "scope_status" not in rejected and rejected["diagnostics"][0]["code"] == "deploy_target_unsupported"
+    assert _git(root, "status", "--porcelain") == ""
     _git(root, "checkout", "-q", "main")
     assert _git(root, "rev-parse", "HEAD") == source_head
     assert not (root / "migration").exists()

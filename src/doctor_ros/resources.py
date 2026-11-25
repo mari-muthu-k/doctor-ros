@@ -40,6 +40,21 @@ def read_jazzy_sim_dockerfile() -> str:
     return read_bundled_resource("jazzy-sim.Dockerfile")
 
 
+def read_rmf_demo_dockerfile() -> str:
+    return read_bundled_resource("rmf-demo.Dockerfile")
+
+
+def read_ros1_bridge_dockerfile() -> str:
+    return read_bundled_resource("ros1-bridge.Dockerfile")
+
+
+def read_demo_script(name: str) -> str:
+    """Return a bundled fleet demo script (``demo_robot.py`` or ``demo_fleet_adapter.py``)."""
+    if name not in ("demo_robot.py", "demo_fleet_adapter.py"):
+        raise ValueError(f"unknown demo script: {name}")
+    return read_bundled_resource(name)
+
+
 def read_probe(name: str) -> str:
     """Return a bundled in-container probe script (``ros1_probe.py`` or ``ros2_probe.py``)."""
     if name not in ("ros1_probe.py", "ros2_probe.py"):

@@ -80,12 +80,18 @@ def test_dispatch_calls_only_the_matching_service():
     assert not scope.calls
 
 
-def test_scope_commands_are_direct_and_repeatable():
+def test_deploy_is_a_real_command_and_aws_is_rejected_repeatably(capsys):
+    from doctor_ros.services.deploy import DeployService
+    from fakes.verify import FakeGit
+
     services, analysis, migration, build, scope = _services()
-    first = main(["deploy", "--repository", ".", "--json"], services=services)
-    second = main(["deploy", "--repository", ".", "--json"], services=services)
-    assert first == second == 0
-    assert scope.calls == ["deploy", "deploy"]
+    git = FakeGit(Path("."))
+    services.deploy = DeployService(git)
+    first = main(["deploy", "--repository", ".", "--target", "aws", "--json"], services=services)
+    second = main(["deploy", "--repository", ".", "--target", "aws", "--json"], services=services)
+    assert first == second == 1
+    assert '"code": "deploy_target_unsupported"' in capsys.readouterr().out
+    assert not scope.calls and git.messages == [] and git.staged == []
     assert not analysis.calls and not migration.calls and not build.calls
 
 
@@ -121,8 +127,8 @@ def test_default_service_factory_is_fresh_for_each_invocation(tmp_path: Path):
         calls.append(root)
         return _services()[0]
 
-    first = main(["deploy", "--repository", str(tmp_path)], service_factory=factory)
-    second = main(["deploy", "--repository", str(tmp_path)], service_factory=factory)
+    first = main(["analyze", "--repository", str(tmp_path)], service_factory=factory)
+    second = main(["analyze", "--repository", str(tmp_path)], service_factory=factory)
     assert first == second == 0
     assert len(calls) == 2
 
@@ -141,27 +147,29 @@ def test_dispatch_converts_unexpected_service_exception_to_diagnostic():
     assert "internal detail" in result.payload["diagnostics"][0]["cause"]
 
 
-def test_module_entrypoint_runs_scope_command_without_mcp_or_credentials(tmp_path: Path):
+def test_module_entrypoint_rejects_deploy_to_aws_without_mcp_or_credentials(tmp_path: Path):
     (tmp_path / ".git").mkdir()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
     completed = subprocess.run(
-        [sys.executable, "-m", "doctor_ros.cli", "deploy", "--repository", str(tmp_path), "--json"],
+        [sys.executable, "-m", "doctor_ros.cli", "deploy", "--repository", str(tmp_path), "--target", "aws", "--json"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert completed.returncode == 0
-    assert '"status": "out_of_scope_for_current_spec"' in completed.stdout
+    assert completed.returncode == 1
+    assert '"code": "deploy_target_unsupported"' in completed.stdout
+    assert "scope_status" not in completed.stdout
     assert "Traceback" not in completed.stderr
+    assert sorted(path.name for path in tmp_path.iterdir()) == [".git"]
 
 
-def test_scope_command_is_repository_independent(tmp_path: Path, capsys):
+def test_deploy_needs_a_repository_like_the_other_stages(tmp_path: Path, capsys):
     assert not (tmp_path / ".git").exists()
     code = main(["deploy", "--repository", str(tmp_path), "--json"])
     captured = capsys.readouterr()
-    assert code == 0
-    assert '"status": "out_of_scope_for_current_spec"' in captured.out
-    assert captured.err == ""
+    assert code == 1
+    assert '"code": "missing_repository"' in captured.out
+    assert "scope_status" not in captured.out

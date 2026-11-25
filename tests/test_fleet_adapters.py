@@ -11,7 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from doctor_ros import cli, mcp_server
-from doctor_ros.cli import COMMANDS, SCOPE_COMMANDS, build_parser, dispatch, main
+from doctor_ros.cli import COMMANDS, build_parser, dispatch, main
 from doctor_ros.domain.fleet_profile import FleetConfigRequest, FleetConfigResult, UnsupportedRule, ValidationFailure
 from doctor_ros.domain.models import Diagnostic, SetupState, StageContext
 from doctor_ros.mcp_server import TOOL_NAMES, MCPServer, dispatch_tool
@@ -112,16 +112,18 @@ def test_invalid_mcp_arguments_and_branch_mismatch_are_rejected(tmp_path):
     assert result.exit_code == 1 and result.payload["diagnostics"][0]["code"] == "invalid_branch"
 
 
-def test_surfaces_are_unchanged_and_only_deploy_keeps_the_scope_status(tmp_path):
+def test_surfaces_are_unchanged_and_no_command_keeps_a_scope_status(tmp_path):
     assert COMMANDS == ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
     assert TOOL_NAMES == ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-    assert SCOPE_COMMANDS == frozenset({"deploy"}) and mcp_server._SCOPE_TO_CLI == {"deploy": "deploy"}
+    assert not hasattr(cli, "SCOPE_COMMANDS") and not hasattr(mcp_server, "_SCOPE_TO_CLI")
     tools = {tool["name"]: tool for tool in MCPServer().list_tools()}
     assert list(tools) == list(TOOL_NAMES)
     assert "config_paths" in tools["fleet_config"]["inputSchema"]["properties"]
     assert "scope status" not in tools["fleet_config"]["description"]
-    assert dispatch_tool("deploy", {})["scope_status"]["status"] == "out_of_scope_for_current_spec"
-    assert main(["deploy", "--repository", str(tmp_path), "--json"]) == 0
+    assert "scope status" not in tools["deploy"]["description"]
+    (tmp_path / ".git").mkdir()
+    assert "scope_status" not in dispatch_tool("deploy", {"repository": str(tmp_path), "target": "aws"})
+    assert main(["deploy", "--repository", str(tmp_path), "--target", "aws", "--json"]) == 1
 
 
 def test_default_service_containers_include_the_real_fleet_config_service(tmp_path):

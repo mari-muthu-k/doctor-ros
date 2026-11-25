@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "doctor-ros": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["doctor-ros-mcp==0.1.0.dev0"]
+    }
+  }
+}

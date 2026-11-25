@@ -1,0 +1,62 @@
+# The ward fleet profile from tests/fixtures/fleet/profiles/complete.yaml plus a third ROS 1 robot,
+# tray_bot, that the user listed in their spreadsheet. Its verify verdict in verification.json is FAIL.
+schema: doctor-ros/fleet-profile
+version: 1
+fleet:
+  name: {value: ward_fleet, provenance: provided, source: docs/fleet.xlsx}
+  limits:
+    linear: {value: [0.7, 0.5], provenance: provided, source: docs/fleet.xlsx}
+robots:
+  - id: meal_bot
+    namespace: {value: /meal_bot, provenance: inferred, source: "migration/fleet/fleet-interface.yaml#robots/meal_bot/namespace"}
+    navigation_stack: {value: ros2_nav2, provenance: provided, source: docs/fleet.xlsx}
+  - id: linen_bot
+    namespace: {value: /linen_bot, provenance: inferred, source: "migration/fleet/fleet-interface.yaml#robots/linen_bot/namespace"}
+    navigation_stack: {value: ros1_move_base, provenance: inferred, source: "migration/fleet/fleet-interface.yaml#robots/linen_bot"}
+  - id: tray_bot
+    namespace: {value: /tray_bot, provenance: provided, source: docs/fleet.xlsx}
+    navigation_stack: {value: ros1_move_base, provenance: provided, source: docs/fleet.xlsx}
+state_tracking:
+  robots:
+    meal_bot:
+      odometry_topic: {value: /meal_bot/odom, provenance: inferred, source: config/fleet.yaml}
+      battery_topic: {value: /meal_bot/battery, provenance: inferred, source: config/fleet.yaml}
+    linen_bot:
+      odometry_topic: {value: /linen_bot/odom, provenance: inferred, source: config/fleet.yaml}
+      battery_topic: {value: /linen_bot/battery, provenance: inferred, source: config/fleet.yaml}
+    tray_bot:
+      odometry_topic: {value: /tray_bot/odom, provenance: provided, source: docs/fleet.xlsx}
+      battery_topic: {value: /tray_bot/battery, provenance: provided, source: docs/fleet.xlsx}
+charging:
+  robots:
+    tray_bot:
+      charger: {value: hall, provenance: provided, source: docs/fleet.xlsx}
+maps:
+  levels:
+    - {value: {name: L1, map_file: maps/ward.yaml, elevation: 0.0}, provenance: inferred, source: maps/ward.yaml}
+traffic:
+  waypoints:
+    - {value: {name: west, level: L1, x: 1.0, y: 4.5}, provenance: inferred, source: config/missions/round.yaml}
+    - {value: {name: meal_bot_charger, level: L1, x: 1.0, y: 1.0, is_charger: true}, provenance: inferred, source: config/missions/round.yaml}
+    - {value: {name: hall, level: L1, x: 5.0, y: 1.0}, provenance: inferred, source: config/missions/round.yaml}
+    - {value: {name: linen_bot_charger, level: L1, x: 9.0, y: 1.0, is_charger: true}, provenance: inferred, source: config/missions/round.yaml}
+    - {value: {name: east, level: L1, x: 9.0, y: 4.5}, provenance: inferred, source: config/missions/round.yaml}
+  lanes:
+    - {value: {from: west, to: meal_bot_charger, bidirectional: true}, provenance: provided, source: docs/fleet.xlsx}
+    - {value: {from: meal_bot_charger, to: hall, bidirectional: true, speed_limit: 0.5}, provenance: provided, source: docs/fleet.xlsx}
+    - {value: {from: hall, to: linen_bot_charger, bidirectional: true}, provenance: provided, source: docs/fleet.xlsx}
+    - {value: {from: linen_bot_charger, to: east, bidirectional: true}, provenance: provided, source: docs/fleet.xlsx}
+    - {value: {from: west, to: hall, bidirectional: false, closed: true}, provenance: provided, source: docs/fleet.xlsx}
+tasks:
+  task_types: {value: [patrol, delivery, go-to-place], provenance: provided, source: docs/fleet.xlsx}
+access:
+  manual_mode_topic: {value: /fleet/manual_mode, provenance: provided, source: docs/fleet.xlsx}
+  doors:
+    value:
+      - {name: ward_door, lane: [hall, linen_bot_charger], type: hinged, width: 1.0}
+    provenance: provided
+    source: docs/fleet.xlsx
+unsupported_rules:
+  - value: {area: charging, description: "Charge only between 22:00 and 06:00", reason: not_in_profile_schema_v1}
+    provenance: provided
+    source: docs/fleet.xlsx

@@ -4,18 +4,31 @@
    one robot at a time, while the rest of the fleet keeps working.
 
    **Status:** pre-alpha, under active development for the Kiroween 2026 hackathon.
-   The local MCP server and the `doctor-ros` CLI expose `analyze`, `migrate` and `build`
-   for ROS 1 Noetic packages. Migration converts what it can deterministically and reports
-   every remaining change as a TODO; `verify`, `fleet-config` and `deploy` are not implemented yet.
+   The local MCP server and the `doctor-ros` CLI expose `analyze`, `migrate`, `build`,
+   `verify`, `fleet-config` and `deploy`. Migration converts what it can deterministically
+   and reports every remaining change as a TODO. `deploy` writes on-site rollout files
+   (bridges, DDS and QoS settings, a one-robot-at-a-time rollout plan and a simulated fleet
+   demo); `deploy --target aws` is not supported yet. Every stage regenerates
+   `migration/report.html`.
 
-   ## Planned
-   - Analyze ROS 1 code and the fleet interface
-   - Rule-based migration to ROS 2 Jazzy on a separate branch
-   - Build and verify in Docker or Podman
-   - Open-RMF fleet configuration and a robot-by-robot rollout plan
+   The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro.
 
    Repository: https://github.com/mari-muthu-k/doctor-ros
    License: Apache-2.0
+
+## Install as a Kiro Power
+
+This repository is the Power. It follows the Agent Plugins format that Kiro Powers use:
+
+- `plugin.json`: the manifest and activation keywords
+- `mcp.json`: starts the MCP server with `uvx doctor-ros-mcp==<version>`
+- `skills/`: `migrate-fleet`, `fill-fleet-profile` and `roll-out-fleet`
+- `dev.kiro/steering/doctor-ros-rules.md`: the Doctor ROS rules
+- `dev.kiro/hooks/verify-self-repair.json`: the bounded verify self-repair hook
+
+In Kiro, open the Powers panel, choose **Add Custom Power**, then **Import power from GitHub** with the repository URL (or **Import power from a folder** with a local clone). `uv` must be installed for `uvx`.
+
+The Kiro docs do not yet describe how a Power ships steering files or hooks. If the Agent Hooks panel does not list "Doctor ROS verify self-repair" after you install the Power, copy `dev.kiro/hooks/verify-self-repair.json` into your workspace's `.kiro/hooks/` folder. If the rules are not applied, copy `dev.kiro/steering/doctor-ros-rules.md` into `.kiro/steering/`. The same rules are also in the `migrate-fleet` skill.
 
 ## Release process
 

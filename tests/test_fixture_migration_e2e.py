@@ -242,7 +242,7 @@ def test_complete_fixture_flow_is_branch_safe_deterministic_and_mcp_callable(tmp
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "deploy", "arguments": {}},
+            "params": {"name": "deploy", "arguments": {"repository": str(root), "target": "aws"}},
         }),
     ]) + "\n"
     stream = StringIO()
@@ -252,10 +252,11 @@ def test_complete_fixture_flow_is_branch_safe_deterministic_and_mcp_callable(tmp
     assert [tool["name"] for tool in responses[1]["result"]["tools"]] == [
         "analyze", "migrate", "build", "verify", "fleet_config", "deploy"
     ]
-    mcp_scope = responses[2]["result"]["structuredContent"]
-    assert mcp_scope["outcome"] == "success"
-    assert mcp_scope["tool"] == "deploy"
-    assert mcp_scope["scope_status"]["status"] == "out_of_scope_for_current_spec"
+    mcp_deploy = responses[2]["result"]["structuredContent"]
+    assert mcp_deploy["outcome"] == "failure"
+    assert mcp_deploy["tool"] == "deploy"
+    assert "scope_status" not in mcp_deploy
+    assert mcp_deploy["diagnostics"][0]["code"] == "deploy_target_unsupported"
     assert _git(root, "status", "--porcelain") == ""
 
     # The source branch still has the baseline tree and no migration outputs.

@@ -1,0 +1,536 @@
+{
+  "bridges": {
+    "alpha": [
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 1,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "topics.yaml#/alpha/battery"
+        },
+        "queue_size": 1,
+        "renamed_to": null,
+        "ros1_type": "sensor_msgs/BatteryState",
+        "ros2_type": "sensor_msgs/msg/BatteryState",
+        "topic": "/alpha/battery"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": "/alpha/battery_low",
+        "ros1_type": "std_msgs/Bool",
+        "ros2_type": "std_msgs/msg/Bool",
+        "topic": "/alpha/low_battery"
+      },
+      {
+        "direction": "2_to_1",
+        "origin": "default:move_base_simple_goal",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": null,
+        "ros1_type": "geometry_msgs/PoseStamped",
+        "ros2_type": "geometry_msgs/msg/PoseStamped",
+        "topic": "/alpha/move_base_simple/goal"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "profile:state_tracking.odometry_topic",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": null,
+        "ros1_type": "nav_msgs/Odometry",
+        "ros2_type": "nav_msgs/msg/Odometry",
+        "topic": "/alpha/odom"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 5,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "best_effort",
+          "source": "default:sensor_data"
+        },
+        "queue_size": 5,
+        "renamed_to": null,
+        "ros1_type": "sensor_msgs/LaserScan",
+        "ros2_type": "sensor_msgs/msg/LaserScan",
+        "topic": "/alpha/scan"
+      }
+    ],
+    "bravo": [
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 1,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "topics.yaml#/bravo/battery"
+        },
+        "queue_size": 1,
+        "renamed_to": null,
+        "ros1_type": "sensor_msgs/BatteryState",
+        "ros2_type": "sensor_msgs/msg/BatteryState",
+        "topic": "/bravo/battery"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": "/bravo/battery_low",
+        "ros1_type": "std_msgs/Bool",
+        "ros2_type": "std_msgs/msg/Bool",
+        "topic": "/bravo/low_battery"
+      },
+      {
+        "direction": "2_to_1",
+        "origin": "default:move_base_simple_goal",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": null,
+        "ros1_type": "geometry_msgs/PoseStamped",
+        "ros2_type": "geometry_msgs/msg/PoseStamped",
+        "topic": "/bravo/move_base_simple/goal"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "profile:state_tracking.odometry_topic",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": null,
+        "ros1_type": "nav_msgs/Odometry",
+        "ros2_type": "nav_msgs/msg/Odometry",
+        "topic": "/bravo/odom"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 5,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "best_effort",
+          "source": "default:sensor_data"
+        },
+        "queue_size": 5,
+        "renamed_to": null,
+        "ros1_type": "sensor_msgs/LaserScan",
+        "ros2_type": "sensor_msgs/msg/LaserScan",
+        "topic": "/bravo/scan"
+      }
+    ],
+    "charlie": [
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 1,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "topics.yaml#/charlie/battery"
+        },
+        "queue_size": 1,
+        "renamed_to": null,
+        "ros1_type": "sensor_msgs/BatteryState",
+        "ros2_type": "sensor_msgs/msg/BatteryState",
+        "topic": "/charlie/battery"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": "/charlie/battery_low",
+        "ros1_type": "std_msgs/Bool",
+        "ros2_type": "std_msgs/msg/Bool",
+        "topic": "/charlie/low_battery"
+      },
+      {
+        "direction": "2_to_1",
+        "origin": "default:move_base_simple_goal",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": null,
+        "ros1_type": "geometry_msgs/PoseStamped",
+        "ros2_type": "geometry_msgs/msg/PoseStamped",
+        "topic": "/charlie/move_base_simple/goal"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "profile:state_tracking.odometry_topic",
+        "qos": {
+          "depth": 10,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "reliable",
+          "source": "default:state"
+        },
+        "queue_size": 10,
+        "renamed_to": null,
+        "ros1_type": "nav_msgs/Odometry",
+        "ros2_type": "nav_msgs/msg/Odometry",
+        "topic": "/charlie/odom"
+      },
+      {
+        "direction": "1_to_2",
+        "origin": "topics.yaml",
+        "qos": {
+          "depth": 5,
+          "durability": "volatile",
+          "history": "keep_last",
+          "reliability": "best_effort",
+          "source": "default:sensor_data"
+        },
+        "queue_size": 5,
+        "renamed_to": null,
+        "ros1_type": "sensor_msgs/LaserScan",
+        "ros2_type": "sensor_msgs/msg/LaserScan",
+        "topic": "/charlie/scan"
+      }
+    ]
+  },
+  "diagnostics": [],
+  "gates": [
+    {
+      "eligible": true,
+      "reason": null,
+      "robot_id": "alpha",
+      "stack": "ros1_move_base",
+      "verdict": "PARTIAL",
+      "watch": [
+        "replay: latency_ms"
+      ]
+    },
+    {
+      "eligible": true,
+      "reason": null,
+      "robot_id": "bravo",
+      "stack": "ros1_move_base",
+      "verdict": "PASS",
+      "watch": []
+    },
+    {
+      "eligible": false,
+      "reason": "verify_fail: scenario",
+      "robot_id": "charlie",
+      "stack": "ros1_move_base",
+      "verdict": "FAIL",
+      "watch": []
+    },
+    {
+      "eligible": true,
+      "reason": null,
+      "robot_id": "delta",
+      "stack": "ros2_nav2",
+      "verdict": "PASS",
+      "watch": []
+    }
+  ],
+  "generated": {
+    "migration/deploy/dds/fleet.env": "73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac"
+  },
+  "inputs": {
+    "migration/verification.json": "abababababababababababababababababababababababababababababababab"
+  },
+  "outcome": "incomplete",
+  "qos": {
+    "alpha": {
+      "/alpha/battery": {
+        "depth": 1,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "topics.yaml#/alpha/battery"
+      },
+      "/alpha/battery_low": {
+        "depth": 10,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "default:state"
+      },
+      "/alpha/odom": {
+        "depth": 10,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "default:state"
+      },
+      "/alpha/scan": {
+        "depth": 5,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "best_effort",
+        "source": "default:sensor_data"
+      }
+    },
+    "bravo": {
+      "/bravo/battery": {
+        "depth": 1,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "topics.yaml#/bravo/battery"
+      },
+      "/bravo/battery_low": {
+        "depth": 10,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "default:state"
+      },
+      "/bravo/odom": {
+        "depth": 10,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "default:state"
+      },
+      "/bravo/scan": {
+        "depth": 5,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "best_effort",
+        "source": "default:sensor_data"
+      }
+    },
+    "delta": {
+      "/delta/battery": {
+        "depth": 1,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "topics.yaml#/delta/battery"
+      },
+      "/delta/battery_low": {
+        "depth": 10,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "default:state"
+      },
+      "/delta/odom": {
+        "depth": 10,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "reliable",
+        "source": "default:state"
+      },
+      "/delta/scan": {
+        "depth": 5,
+        "durability": "volatile",
+        "history": "keep_last",
+        "reliability": "best_effort",
+        "source": "default:sensor_data"
+      }
+    }
+  },
+  "rollout": [
+    {
+      "after_success": [
+        "set navigation_stack: ros2_nav2 for bravo in migration/fleet/fleet-profile.yaml",
+        "run fleet_config, then deploy; the rerun drops bravo's bridge and the next robot becomes step 1"
+      ],
+      "fleet": {
+        "alpha": "ros1_move_base",
+        "bravo": "ros2_nav2",
+        "charlie": "ros1_move_base",
+        "delta": "ros2_nav2"
+      },
+      "health_checks": [
+        "bravo appears in the Open-RMF fleet state within 5 s",
+        "no other robot's Open-RMF state pauses for more than 5 s",
+        "one go-to-place task for bravo finishes within 300 s",
+        "the checks above hold for the whole 600 s health window"
+      ],
+      "index": 1,
+      "preconditions": [
+        "fleet_config succeeded for the current migration/fleet/fleet-profile.yaml",
+        "bravo has the verdict PASS in migration/verification.json (sha256 abababababababababababababababababababababababababababababababab)",
+        "bravo's bridge is running from migration/deploy/bridge/bravo.yaml",
+        "every other robot reports state to Open-RMF"
+      ],
+      "robot_id": "bravo",
+      "rollback": [
+        "stop bravo's ROS 2 stack",
+        "restore bravo's ROS 1 stack from branch main at baseline commit baseline0",
+        "restart bravo's bridge from migration/deploy/bridge/bravo.yaml",
+        "set navigation_stack: ros1_move_base for bravo in migration/fleet/fleet-profile.yaml and run fleet_config"
+      ],
+      "rollback_trigger": "any failed health check during the step",
+      "switch": [
+        "stop bravo's bridge and its ROS 1 stack",
+        "start bravo's migrated ROS 2 stack from branch ros2-jazzy with migration/deploy/dds/fleet.env and the parameters in migration/deploy/qos/bravo.yaml"
+      ],
+      "verdict": "PASS",
+      "watch": []
+    },
+    {
+      "after_success": [
+        "set navigation_stack: ros2_nav2 for alpha in migration/fleet/fleet-profile.yaml",
+        "run fleet_config, then deploy; the rerun drops alpha's bridge and the next robot becomes step 1"
+      ],
+      "fleet": {
+        "alpha": "ros2_nav2",
+        "bravo": "ros2_nav2",
+        "charlie": "ros1_move_base",
+        "delta": "ros2_nav2"
+      },
+      "health_checks": [
+        "alpha appears in the Open-RMF fleet state within 5 s",
+        "no other robot's Open-RMF state pauses for more than 5 s",
+        "one go-to-place task for alpha finishes within 300 s",
+        "the checks above hold for the whole 600 s health window",
+        "watch: replay: latency_ms"
+      ],
+      "index": 2,
+      "preconditions": [
+        "step 1 (bravo) finished its 600 s health window without a rollback",
+        "alpha has the verdict PARTIAL in migration/verification.json (sha256 abababababababababababababababababababababababababababababababab)",
+        "alpha's bridge is running from migration/deploy/bridge/alpha.yaml",
+        "every other robot reports state to Open-RMF"
+      ],
+      "robot_id": "alpha",
+      "rollback": [
+        "stop alpha's ROS 2 stack",
+        "restore alpha's ROS 1 stack from branch main at baseline commit baseline0",
+        "restart alpha's bridge from migration/deploy/bridge/alpha.yaml",
+        "set navigation_stack: ros1_move_base for alpha in migration/fleet/fleet-profile.yaml and run fleet_config"
+      ],
+      "rollback_trigger": "any failed health check during the step",
+      "switch": [
+        "stop alpha's bridge and its ROS 1 stack",
+        "start alpha's migrated ROS 2 stack from branch ros2-jazzy with migration/deploy/dds/fleet.env and the parameters in migration/deploy/qos/alpha.yaml"
+      ],
+      "verdict": "PARTIAL",
+      "watch": [
+        "replay: latency_ms"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "target": "site",
+  "unsupported": [
+    {
+      "detail": "fleet_msgs/Command",
+      "kind": "topic",
+      "name": "/alpha/cmd",
+      "reason": "type_mapping_missing",
+      "robot_id": "alpha"
+    },
+    {
+      "detail": "move_base_msgs/MoveBaseAction -> nav2_msgs/action/NavigateToPose",
+      "kind": "action",
+      "name": "/alpha/move_base",
+      "reason": "ros1_bridge_actions_unsupported",
+      "robot_id": "alpha"
+    },
+    {
+      "detail": "fleet profile access.manual_mode_topic: unknown type",
+      "kind": "topic",
+      "name": "/fleet/manual_mode",
+      "reason": "type_mapping_missing",
+      "robot_id": "alpha"
+    },
+    {
+      "detail": "fleet_msgs/Command",
+      "kind": "topic",
+      "name": "/bravo/cmd",
+      "reason": "type_mapping_missing",
+      "robot_id": "bravo"
+    },
+    {
+      "detail": "move_base_msgs/MoveBaseAction -> nav2_msgs/action/NavigateToPose",
+      "kind": "action",
+      "name": "/bravo/move_base",
+      "reason": "ros1_bridge_actions_unsupported",
+      "robot_id": "bravo"
+    },
+    {
+      "detail": "fleet profile access.manual_mode_topic: unknown type",
+      "kind": "topic",
+      "name": "/fleet/manual_mode",
+      "reason": "type_mapping_missing",
+      "robot_id": "bravo"
+    },
+    {
+      "detail": "fleet_msgs/Command",
+      "kind": "topic",
+      "name": "/charlie/cmd",
+      "reason": "type_mapping_missing",
+      "robot_id": "charlie"
+    },
+    {
+      "detail": "move_base_msgs/MoveBaseAction -> nav2_msgs/action/NavigateToPose",
+      "kind": "action",
+      "name": "/charlie/move_base",
+      "reason": "ros1_bridge_actions_unsupported",
+      "robot_id": "charlie"
+    },
+    {
+      "detail": "fleet profile access.manual_mode_topic: unknown type",
+      "kind": "topic",
+      "name": "/fleet/manual_mode",
+      "reason": "type_mapping_missing",
+      "robot_id": "charlie"
+    }
+  ]
+}

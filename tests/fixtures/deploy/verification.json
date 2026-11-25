@@ -1,0 +1,283 @@
+{
+  "baseline_commit": "baseline",
+  "build_log": {
+    "outcome": "success"
+  },
+  "deciding_robots": [],
+  "failures": [],
+  "migration_branch": "ros2-jazzy",
+  "overall": "FAIL",
+  "robots": {
+    "linen_bot": {
+      "attempt": 0,
+      "checks": {
+        "graph": {
+          "check": "graph",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "graph_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "linen_bot",
+          "verdict": "PASS"
+        },
+        "qos": {
+          "check": "qos",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "qos_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {
+            "pairs": [
+              {
+                "compatible": true,
+                "publisher": "/linen_bot/base",
+                "publisher_qos": "depth=5, durability=VOLATILE, history=KEEP_LAST, reliability=RELIABLE",
+                "subscriber": "/fleet_adapter",
+                "subscriber_qos": "depth=5, durability=VOLATILE, history=KEEP_LAST, reliability=RELIABLE",
+                "topic": "/linen_bot/odom"
+              }
+            ]
+          },
+          "evidence": [],
+          "failures": [],
+          "robot_id": "linen_bot",
+          "verdict": "PASS"
+        },
+        "replay": {
+          "check": "replay",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "replay_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "linen_bot",
+          "verdict": "PASS"
+        },
+        "scenario": {
+          "check": "scenario",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "scenario_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "linen_bot",
+          "verdict": "PASS"
+        }
+      },
+      "deciding_checks": [],
+      "overall": "PASS",
+      "repair_allowed": false,
+      "robot_id": "linen_bot"
+    },
+    "meal_bot": {
+      "attempt": 0,
+      "checks": {
+        "graph": {
+          "check": "graph",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "graph_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "meal_bot",
+          "verdict": "PASS"
+        },
+        "qos": {
+          "check": "qos",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "qos_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {
+            "pairs": []
+          },
+          "evidence": [],
+          "failures": [],
+          "robot_id": "meal_bot",
+          "verdict": "PASS"
+        },
+        "replay": {
+          "check": "replay",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "replay_ok",
+              "observed": "",
+              "passed": true
+            },
+            {
+              "evidence_path": null,
+              "expected": "200",
+              "hard": false,
+              "name": "latency_ms",
+              "observed": "350",
+              "passed": false
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "meal_bot",
+          "verdict": "PARTIAL"
+        },
+        "scenario": {
+          "check": "scenario",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "scenario_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "meal_bot",
+          "verdict": "PASS"
+        }
+      },
+      "deciding_checks": [
+        "replay"
+      ],
+      "overall": "PARTIAL",
+      "repair_allowed": false,
+      "robot_id": "meal_bot"
+    },
+    "tray_bot": {
+      "attempt": 1,
+      "checks": {
+        "graph": {
+          "check": "graph",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "graph_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "tray_bot",
+          "verdict": "PASS"
+        },
+        "qos": {
+          "check": "qos",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "qos_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {
+            "pairs": []
+          },
+          "evidence": [],
+          "failures": [],
+          "robot_id": "tray_bot",
+          "verdict": "PASS"
+        },
+        "replay": {
+          "check": "replay",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "replay_ok",
+              "observed": "",
+              "passed": true
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "tray_bot",
+          "verdict": "PASS"
+        },
+        "scenario": {
+          "check": "scenario",
+          "criteria": [
+            {
+              "evidence_path": null,
+              "expected": "",
+              "hard": true,
+              "name": "goal_reached",
+              "observed": "",
+              "passed": false
+            }
+          ],
+          "details": {},
+          "evidence": [],
+          "failures": [],
+          "robot_id": "tray_bot",
+          "verdict": "FAIL"
+        }
+      },
+      "deciding_checks": [
+        "scenario"
+      ],
+      "overall": "FAIL",
+      "repair_allowed": true,
+      "robot_id": "tray_bot"
+    }
+  },
+  "schema_version": 1
+}
