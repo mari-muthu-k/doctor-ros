@@ -251,8 +251,15 @@ class StageCommitter:
         if report is not None:
             if report.changed and not result.committed:
                 self.report_refresher.restore(report)
-                report_data = {**report.to_dict(), "changed": False, "code": "report_refresh_failed",
-                               "cause": "the stage commit failed; the previous report was restored"}
+                try:
+                    self.git.unstage((self.policy.REPORT_PATH,))
+                except Exception as exc:
+                    report_data = {**report.to_dict(), "changed": False, "code": "report_refresh_failed",
+                                   "cause": f"the stage commit failed; the previous report was restored but "
+                                            f"its staged entry could not be restored: {exc}"}
+                else:
+                    report_data = {**report.to_dict(), "changed": False, "code": "report_refresh_failed",
+                                   "cause": "the stage commit failed; the previous report was restored"}
             else:
                 report_data = report.to_dict()
         return StageCommitResult(

@@ -65,6 +65,26 @@ def _old_report(root: Path) -> None:
     (root / REPORT_PATH).write_bytes(OLD)
 
 
+class _IndexTrackingGit(FakeGit):
+    """Fake the report entry in Git's index for failed-commit recovery."""
+
+    def __init__(self, root: Path, **kwargs):
+        super().__init__(root, **kwargs)
+        self.staged_content: dict[str, bytes | None] = {}
+
+    def stage(self, paths):
+        super().stage(paths)
+        for path in paths:
+            target = self.root / path
+            self.staged_content[path] = target.read_bytes() if target.is_file() else None
+
+    def unstage(self, paths):
+        super().unstage(paths)
+        for path in paths:
+            target = self.root / path
+            self.staged_content[path] = target.read_bytes() if target.is_file() else None
+
+
 @pytest.mark.parametrize("failure", ("render", "write", "commit"))
 def test_property_10_report_failures_never_change_the_stage_outcome(tmp_path, failure):
     """Feature: deploy-demo-report, Property 10"""
@@ -92,6 +112,19 @@ def test_property_10_report_failures_never_change_the_stage_outcome(tmp_path, fa
     assert (tmp_path / REPORT_PATH).read_bytes() == OLD
     if failure != "commit":
         assert git.staged == [("migration/fleet/fleet-config.json",)]
+
+
+def test_commit_failure_restores_the_report_index_entry(tmp_path):
+    _old_report(tmp_path)
+    git = _IndexTrackingGit(tmp_path, fail="commit")
+    committer = StageCommitter(git, report_refresher=ReportRefresher(FileSystemAdapter(tmp_path)))
+
+    result = committer.commit(_context(tmp_path), "deploy", "failure", ["migration/deploy/deploy.json"])
+
+    assert not result.committed
+    assert result.data["report"]["code"] == "report_refresh_failed"
+    assert (tmp_path / REPORT_PATH).read_bytes() == OLD
+    assert git.staged_content[REPORT_PATH] == OLD
 
 
 def test_a_new_report_is_removed_again_when_the_commit_fails(tmp_path):

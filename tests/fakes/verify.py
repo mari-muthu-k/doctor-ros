@@ -64,6 +64,9 @@ class FakeGit:
         self.dirty.clear()
         return f"commit-{len(self.messages)}"
 
+    def unstage(self, paths: Sequence[str]) -> None:
+        return None
+
     def restore(self, snapshot) -> None:
         raise AssertionError("verify must not restore or discard work")
 
