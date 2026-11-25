@@ -85,6 +85,23 @@ class FileSystemAdapter:
     def mkdir(self, path: str | Path) -> None:
         self._resolve(path).mkdir(parents=True, exist_ok=True)
 
+    def remove(self, path: str | Path) -> None:
+        """Delete one file inside the root; a missing file is not an error.
+
+        Parent directories left empty by the deletion are removed as well, up
+        to (never including) the root, so Git checkouts leave no empty trees.
+        """
+
+        target = self._resolve(path)
+        if target.is_dir():
+            raise IsADirectoryError(f"remove only deletes files: {path}")
+        if target.exists():
+            target.unlink()
+        parent = target.parent
+        while parent != self._root and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+
     def walk(self, path: str | Path = ".") -> Iterator[Path]:
         start = self._resolve(path)
         if not start.exists():
@@ -154,6 +171,7 @@ class FileSystem(Protocol):
     def write_text_atomic(self, path: str | Path, content: str, encoding: str = "utf-8") -> None: ...
     def write_bytes_atomic(self, path: str | Path, content: bytes) -> None: ...
     def mkdir(self, path: str | Path) -> None: ...
+    def remove(self, path: str | Path) -> None: ...
     def walk(self, path: str | Path = ".") -> Iterator[Path]: ...
     def snapshot(self, paths: Iterable[str | Path] | None = None) -> FileSystemSnapshot: ...
     def restore(self, snapshot: FileSystemSnapshot) -> None: ...

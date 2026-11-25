@@ -1,0 +1,6 @@
+closed_lanes:
+- from: west
+  lane_index: 6
+  level: L1
+  to: hall
+fleet_name: ward_fleet

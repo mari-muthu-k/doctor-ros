@@ -28,12 +28,14 @@ from doctor_ros.domain.models import (
     ServiceResult,
     StageContext,
 )
+from doctor_ros.domain.fleet_profile import FleetConfigRequest
 from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
-from doctor_ros.serialization import verification_summary
+from doctor_ros.serialization import fleet_config_summary, verification_summary
 from doctor_ros.services.analysis import AnalysisService
 from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE, BuildService
+from doctor_ros.services.fleet_config import FleetConfigService
 from doctor_ros.services.migration import MigrationService
 from doctor_ros.services.scope import ScopeStatusProvider
 from doctor_ros.services.staging import StageContextError, StageContextLoader
@@ -41,7 +43,7 @@ from doctor_ros.services.verify import VerifyService
 
 
 TOOL_NAMES = ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-_SCOPE_TO_CLI = {"fleet_config": "fleet-config", "deploy": "deploy"}
+_SCOPE_TO_CLI = {"deploy": "deploy"}
 
 
 @dataclass
@@ -53,6 +55,7 @@ class ServiceContainer:
     build: Any
     scope: Any
     verify: Any = None
+    fleet_config: Any = None
 
 
 @dataclass(frozen=True)
@@ -86,8 +89,15 @@ _COMMON_PROPERTIES: dict[str, Any] = {
 }
 
 
-def _schema(*, build: bool = False, scope: bool = False, verify: bool = False) -> dict[str, Any]:
+def _schema(*, build: bool = False, scope: bool = False, verify: bool = False,
+            fleet_config: bool = False) -> dict[str, Any]:
     properties: dict[str, Any] = dict(_COMMON_PROPERTIES)
+    if fleet_config:
+        properties["config_paths"] = {
+            "type": "array", "items": {"type": "string"},
+            "description": "Repository-relative user fleet configuration files whose values were written into "
+                           "migration/fleet/fleet-profile.yaml. They are never parsed.",
+        }
     if verify:
         properties.update({
             "robots": {"type": "array", "items": {"type": "string"},
@@ -122,7 +132,14 @@ _TOOL_DEFINITIONS = (
         "headless Gazebo Harmonic navigation scenario. Use record_baseline to record the baseline first.",
         _schema(verify=True),
     ),
-    ToolDefinition("fleet_config", "Return the deterministic foundation scope status for fleet configuration.", _schema(scope=True)),
+    ToolDefinition(
+        "fleet_config",
+        "Generate Open-RMF fleet configuration from migration/fleet/fleet-profile.yaml. Without a profile it "
+        "writes a skeleton from the Fleet Interface; otherwise it checks provenance, applies documented "
+        "defaults, validates the nav graph, robots, chargers, lanes and task types, and lists unsupported "
+        "rules in migration/fleet/assumptions.md.",
+        _schema(fleet_config=True),
+    ),
     ToolDefinition("deploy", "Return the deterministic foundation scope status for deploy.", _schema(scope=True)),
 )
 _TOOL_BY_NAME = {tool.name: tool for tool in _TOOL_DEFINITIONS}
@@ -138,6 +155,7 @@ def create_services(repository_root: Path) -> ServiceContainer:
         build=BuildService(git),
         scope=ScopeStatusProvider(),
         verify=VerifyService(git),
+        fleet_config=FleetConfigService(git),
     )
 
 
@@ -160,6 +178,7 @@ def _service(container: Any, name: str) -> Any:
         "build": ("build", "build_service"),
         "scope": ("scope", "scope_provider"),
         "verify": ("verify", "verify_service"),
+        "fleet_config": ("fleet_config", "fleet_config_service"),
     }
     if isinstance(container, Mapping):
         for alias in aliases[name]:
@@ -268,7 +287,17 @@ def _service_payload(tool_name: str, result: Any) -> dict[str, Any]:
     summary = verification_summary(result)
     if summary is not None:
         payload["verification"] = summary
+    fleet_summary = fleet_config_summary(result)
+    if fleet_summary is not None:
+        payload["fleet_config"] = fleet_summary
     return payload
+
+
+def _fleet_config_request(context: StageContext, args: Mapping[str, Any]) -> FleetConfigRequest:
+    paths = args.get("config_paths", [])
+    if not isinstance(paths, list) or any(not isinstance(item, str) or not item.strip() for item in paths):
+        raise MCPError(-32602, "config_paths must be a list of non-empty strings")
+    return FleetConfigRequest(context, tuple(paths))
 
 
 def _optional_bool(arguments: Mapping[str, Any], name: str) -> bool:
@@ -364,6 +393,8 @@ def dispatch_tool(
             )
         elif name == "verify":
             result = _service(container, "verify").verify(_verify_request(root, context, args))
+        elif name == "fleet_config":
+            result = _service(container, "fleet_config").fleet_config(_fleet_config_request(context, args))
         else:
             runtime = args.get("runtime", "docker")
             image = args.get("image", DEFAULT_JAZZY_IMAGE)

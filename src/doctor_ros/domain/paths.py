@@ -104,9 +104,18 @@ class ArtifactPolicy:
         ),
         "migrate": frozenset({"migration/changes.md", "migration/changes.json"}),
         "verify": frozenset({"migration/verification.md", "migration/verification.json"}),
+        "fleet_config": frozenset(
+            {
+                "migration/fleet/fleet-profile.yaml",
+                "migration/fleet/assumptions.md",
+                "migration/fleet/fleet-config.json",
+            }
+        ),
     }
     # Verify also writes baseline and per-robot evidence below these directories.
     _VERIFY_PREFIXES: tuple[str, ...] = ("migration/baseline/", "migration/verification/")
+    # Fleet config writes the generated Open-RMF tree below this directory.
+    _FLEET_CONFIG_PREFIXES: tuple[str, ...] = ("migration/fleet/rmf/",)
 
     def normalize(self, path: Path | str) -> str:
         return _normalize_relative_value(path)
@@ -135,6 +144,11 @@ class ArtifactPolicy:
             return not source_path and any(
                 normalized.startswith(prefix) and normalized != prefix.rstrip("/")
                 for prefix in self._VERIFY_PREFIXES
+            )
+        if stage == "fleet_config":
+            return not source_path and any(
+                normalized.startswith(prefix) and normalized != prefix.rstrip("/")
+                for prefix in self._FLEET_CONFIG_PREFIXES
             )
         return stage == "migrate" and source_path and not normalized.startswith("migration/")
 

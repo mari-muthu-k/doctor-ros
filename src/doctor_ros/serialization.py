@@ -37,6 +37,23 @@ def verification_summary(result: Any) -> dict[str, Any] | None:
     }
 
 
+def fleet_config_summary(result: Any) -> dict[str, Any] | None:
+    """The fleet_config payload shared by the CLI and MCP adapters."""
+
+    from doctor_ros.domain.fleet_profile import FleetConfigResult
+
+    if not isinstance(result, FleetConfigResult):
+        return None
+    return {
+        "profile_path": result.profile_path,
+        "generated": list(result.generated),
+        "validation": [failure.to_dict() for failure in result.validation],
+        "counts": dict(result.counts),
+        "unsupported": [rule.to_dict() for rule in result.unsupported],
+        "artifact_paths": list(result.artifact_paths),
+    }
+
+
 def _default(value: Any) -> Any:
     if hasattr(value, "to_dict"):
         return value.to_dict()

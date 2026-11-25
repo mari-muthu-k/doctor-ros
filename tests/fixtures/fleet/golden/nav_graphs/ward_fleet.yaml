@@ -1,0 +1,64 @@
+building_name: ward_fleet
+doors:
+  ward_door:
+    endpoints:
+    - - 7.0
+      - 1.5
+    - - 7.0
+      - 0.5
+    map: L1
+levels:
+  L1:
+    lanes:
+    - - 1
+      - 2
+      - door_name: ward_door
+        speed_limit: 0.0
+    - - 2
+      - 1
+      - door_name: ward_door
+        speed_limit: 0.0
+    - - 2
+      - 0
+      - speed_limit: 0.0
+    - - 0
+      - 2
+      - speed_limit: 0.0
+    - - 3
+      - 1
+      - speed_limit: 0.5
+    - - 1
+      - 3
+      - speed_limit: 0.5
+    - - 4
+      - 1
+      - speed_limit: 0.0
+    - - 4
+      - 3
+      - speed_limit: 0.0
+    - - 3
+      - 4
+      - speed_limit: 0.0
+    vertices:
+    - - 9.0
+      - 4.5
+      - is_charger: false
+        name: east
+    - - 5.0
+      - 1.0
+      - is_charger: false
+        name: hall
+    - - 9.0
+      - 1.0
+      - is_charger: true
+        name: linen_bot_charger
+    - - 1.0
+      - 1.0
+      - is_charger: true
+        name: meal_bot_charger
+    - - 1.0
+      - 4.5
+      - is_charger: false
+        name: west
+lifts: {}
+zones: {}

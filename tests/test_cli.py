@@ -82,10 +82,10 @@ def test_dispatch_calls_only_the_matching_service():
 
 def test_scope_commands_are_direct_and_repeatable():
     services, analysis, migration, build, scope = _services()
-    first = main(["fleet-config", "--repository", ".", "--json"], services=services)
-    second = main(["fleet-config", "--repository", ".", "--json"], services=services)
+    first = main(["deploy", "--repository", ".", "--json"], services=services)
+    second = main(["deploy", "--repository", ".", "--json"], services=services)
     assert first == second == 0
-    assert scope.calls == ["fleet-config", "fleet-config"]
+    assert scope.calls == ["deploy", "deploy"]
     assert not analysis.calls and not migration.calls and not build.calls
 
 
@@ -146,7 +146,7 @@ def test_module_entrypoint_runs_scope_command_without_mcp_or_credentials(tmp_pat
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
     completed = subprocess.run(
-        [sys.executable, "-m", "doctor_ros.cli", "fleet-config", "--repository", str(tmp_path), "--json"],
+        [sys.executable, "-m", "doctor_ros.cli", "deploy", "--repository", str(tmp_path), "--json"],
         cwd=tmp_path,
         env=env,
         capture_output=True,

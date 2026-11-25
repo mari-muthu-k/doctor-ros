@@ -64,12 +64,12 @@ def test_dispatch_calls_only_the_matching_service_without_cli():
     assert not migration.calls and not build.calls and not scope.calls
 
 
-def test_scope_fleet_config_maps_to_shared_provider_and_is_repeatable():
+def test_scope_deploy_maps_to_shared_provider_and_is_repeatable():
     container, _, _, _, scope = services()
-    first = dispatch_tool("fleet_config", {}, container)
-    second = dispatch_tool("fleet_config", {}, container)
+    first = dispatch_tool("deploy", {}, container)
+    second = dispatch_tool("deploy", {}, container)
     assert first == second
-    assert scope.calls == ["fleet-config", "fleet-config"]
+    assert scope.calls == ["deploy", "deploy"]
 
 
 def test_default_dispatch_creates_fresh_service_graph_per_request(tmp_path: Path):

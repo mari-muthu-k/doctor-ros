@@ -1,0 +1,10 @@
+{
+  "inventory": [
+    {"category": "mission", "parser": "safe-yaml", "path": "config/missions/round.yaml"},
+    {"category": "fleet_configuration", "parser": "safe-yaml", "path": "config/fleet.yaml"},
+    {"category": "map", "parser": "structured-text", "path": "maps/ward.pgm"},
+    {"category": "map", "parser": "safe-yaml", "path": "maps/ward.yaml"}
+  ],
+  "outcome": "success",
+  "schema_version": 1
+}

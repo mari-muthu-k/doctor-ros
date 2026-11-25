@@ -1,0 +1,48 @@
+fleet_configuration:
+- detected_format: yaml
+  path: config/fleet.yaml
+  source_location: {column: null, line: null, path: config/fleet.yaml}
+  unresolved_reason: null
+fleet_endpoints: []
+robots:
+- capabilities: {}
+  endpoints:
+  - kind: topic
+    message_type: sensor_msgs/BatteryState
+    name: /linen_bot/battery
+    qos: {}
+    robot_id: linen_bot
+    scope: robot
+    source_location: {column: null, line: null, path: config/fleet.yaml}
+  - kind: topic
+    message_type: nav_msgs/Odometry
+    name: /linen_bot/odom
+    qos: {}
+    robot_id: linen_bot
+    scope: robot
+    source_location: {column: null, line: null, path: config/fleet.yaml}
+  frames: []
+  namespace: /linen_bot
+  robot_id: linen_bot
+  source_locations: []
+- capabilities: {}
+  endpoints:
+  - kind: topic
+    message_type: sensor_msgs/BatteryState
+    name: /meal_bot/battery
+    qos: {}
+    robot_id: meal_bot
+    scope: robot
+    source_location: {column: null, line: null, path: config/fleet.yaml}
+  - kind: topic
+    message_type: nav_msgs/Odometry
+    name: /meal_bot/odom
+    qos: {}
+    robot_id: meal_bot
+    scope: robot
+    source_location: {column: null, line: null, path: config/fleet.yaml}
+  frames: []
+  namespace: /meal_bot
+  robot_id: meal_bot
+  source_locations: []
+topology: shared_ros_master

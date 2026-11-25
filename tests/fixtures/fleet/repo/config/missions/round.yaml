@@ -1,0 +1,8 @@
+# Ward round: the order of the waypoints is the route.
+mission: ward round
+waypoints:
+  - {name: west, x: 1.0, y: 4.5}
+  - {name: meal_bot_charger, x: 1.0, y: 1.0, charger: true}
+  - {name: hall, x: 5.0, y: 1.0}
+  - {name: linen_bot_charger, x: 9.0, y: 1.0, charger: true}
+  - {name: east, x: 9.0, y: 4.5}
