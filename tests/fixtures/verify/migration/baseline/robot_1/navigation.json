@@ -1,0 +1,6 @@
+{
+  "goals": [
+    {"goal_id": "lab", "order": 1, "reached": true, "time_to_goal_s": 4.0, "path_length_m": 2.0},
+    {"goal_id": "ward", "order": 2, "reached": true, "time_to_goal_s": 6.0, "path_length_m": 3.0}
+  ]
+}

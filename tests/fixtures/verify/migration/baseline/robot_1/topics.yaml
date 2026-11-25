@@ -1,0 +1,41 @@
+schema_version: 1
+robot_id: robot_1
+launch:
+  ros1: launch/battery.launch
+  ros2: launch/battery.launch.xml
+odometry_topic: /odom
+node_map:
+  /battery_monitor: /battery_monitor
+  /fleet_reporter: /fleet_reporter
+topics:
+  - ros1_name: /battery
+    ros2_name: /battery
+    ros1_type: std_msgs/Float32
+    ros2_type: std_msgs/msg/Float32
+    direction: input
+    kind: topic
+    expected_qos: {history: KEEP_LAST, depth: '1', durability: VOLATILE, reliability: RELIABLE}
+  - ros1_name: /low_battery
+    ros2_name: /low_battery
+    ros1_type: std_msgs/Bool
+    ros2_type: std_msgs/msg/Bool
+    direction: output
+    kind: topic
+    expected_qos: {history: KEEP_LAST, depth: '1', durability: VOLATILE, reliability: RELIABLE}
+  - ros1_name: /move_base
+    ros2_name: /navigate_to_pose
+    ros1_type: move_base_msgs/MoveBaseAction
+    ros2_type: nav2_msgs/action/NavigateToPose
+    direction: output
+    kind: action
+    semantic: target_pose
+    field_map: {goal.target_pose: pose}
+    rule_id: python.actionlib.move_base
+tolerances:
+  numeric_abs: 1.0e-06
+  numeric_rel: 0.001
+  count_abs: 0
+  path_length_rel: 0.25
+  time_to_goal_rel: 0.5
+  latency_ms: 200.0
+  ignore_fields: [header.stamp, header.seq]

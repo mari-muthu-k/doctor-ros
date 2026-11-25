@@ -173,7 +173,7 @@ def test_installed_wheel_resource_and_repository_independent_cli(tmp_path: Path)
     )
     assert resource.returncode == 0, resource.stderr
     cli = subprocess.run(
-        ["uvx", "--from", str(wheel), "doctor-ros", "verify", "--json"],
+        ["uvx", "--from", str(wheel), "doctor-ros", "deploy", "--json"],
         cwd=tmp_path,
         capture_output=True,
         text=True,

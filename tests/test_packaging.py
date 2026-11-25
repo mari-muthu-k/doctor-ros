@@ -19,6 +19,7 @@ EXPECTED_DEPENDENCIES = [
     "tree-sitter>=0.23",
     "tree-sitter-cpp>=0.23",
     "tomli>=2.0; python_version < '3.11'",
+    "rosbags<0.11,>=0.10",
 ]
 
 
@@ -47,7 +48,10 @@ def test_project_metadata_has_authoritative_version_and_exact_entry_points():
     assert project["dependencies"] == EXPECTED_DEPENDENCIES
     assert metadata["tool"]["hatch"]["version"]["path"] == "src/doctor_ros/__about__.py"
     assert metadata["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"] == {
-        "src/doctor_ros/data/jazzy.Dockerfile": "doctor_ros/data/jazzy.Dockerfile"
+        f"src/doctor_ros/data/{name}": f"doctor_ros/data/{name}"
+        for name in (
+            "jazzy.Dockerfile", "noetic.Dockerfile", "jazzy-sim.Dockerfile", "ros1_probe.py", "ros2_probe.py",
+        )
     }
 
 

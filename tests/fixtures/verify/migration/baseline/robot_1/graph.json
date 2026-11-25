@@ -1,0 +1,17 @@
+{
+  "nodes": ["/battery_monitor", "/fleet_reporter", "/rosout"],
+  "topics": {
+    "/battery": "std_msgs/Float32",
+    "/low_battery": "std_msgs/Bool",
+    "/rosout": "rosgraph_msgs/Log"
+  },
+  "publishers": {
+    "/low_battery": [{"node": "/battery_monitor", "qos": null}],
+    "/rosout": [{"node": "/battery_monitor", "qos": null}, {"node": "/fleet_reporter", "qos": null}]
+  },
+  "subscribers": {
+    "/battery": [{"node": "/battery_monitor", "qos": null}],
+    "/low_battery": [{"node": "/fleet_reporter", "qos": null}],
+    "/rosout": [{"node": "/rosout", "qos": null}]
+  }
+}

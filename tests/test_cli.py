@@ -82,10 +82,10 @@ def test_dispatch_calls_only_the_matching_service():
 
 def test_scope_commands_are_direct_and_repeatable():
     services, analysis, migration, build, scope = _services()
-    first = main(["verify", "--repository", ".", "--json"], services=services)
-    second = main(["verify", "--repository", ".", "--json"], services=services)
+    first = main(["fleet-config", "--repository", ".", "--json"], services=services)
+    second = main(["fleet-config", "--repository", ".", "--json"], services=services)
     assert first == second == 0
-    assert scope.calls == ["verify", "verify"]
+    assert scope.calls == ["fleet-config", "fleet-config"]
     assert not analysis.calls and not migration.calls and not build.calls
 
 
@@ -121,8 +121,8 @@ def test_default_service_factory_is_fresh_for_each_invocation(tmp_path: Path):
         calls.append(root)
         return _services()[0]
 
-    first = main(["verify", "--repository", str(tmp_path)], service_factory=factory)
-    second = main(["verify", "--repository", str(tmp_path)], service_factory=factory)
+    first = main(["deploy", "--repository", str(tmp_path)], service_factory=factory)
+    second = main(["deploy", "--repository", str(tmp_path)], service_factory=factory)
     assert first == second == 0
     assert len(calls) == 2
 
@@ -146,7 +146,7 @@ def test_module_entrypoint_runs_scope_command_without_mcp_or_credentials(tmp_pat
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
     completed = subprocess.run(
-        [sys.executable, "-m", "doctor_ros.cli", "verify", "--repository", str(tmp_path), "--json"],
+        [sys.executable, "-m", "doctor_ros.cli", "fleet-config", "--repository", str(tmp_path), "--json"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -160,7 +160,7 @@ def test_module_entrypoint_runs_scope_command_without_mcp_or_credentials(tmp_pat
 
 def test_scope_command_is_repository_independent(tmp_path: Path, capsys):
     assert not (tmp_path / ".git").exists()
-    code = main(["verify", "--repository", str(tmp_path), "--json"])
+    code = main(["deploy", "--repository", str(tmp_path), "--json"])
     captured = capsys.readouterr()
     assert code == 0
     assert '"status": "out_of_scope_for_current_spec"' in captured.out

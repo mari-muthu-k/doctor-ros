@@ -154,6 +154,17 @@ class GitRepositoryAdapter:
         staged, unstaged, untracked = self._status()
         return tuple(sorted(set(staged) | set(unstaged) | set(untracked)))
 
+    def add_worktree(self, path: Path | str, commit: str) -> None:
+        """Check out ``commit`` detached at ``path``; only ``.git/worktrees`` changes."""
+        self._run(("worktree", "add", "--detach", "--", str(path), commit))
+
+    def remove_worktree(self, path: Path | str) -> None:
+        """Remove a worktree created by :meth:`add_worktree` and prune its metadata."""
+        try:
+            self._run(("worktree", "remove", "--force", "--", str(path)))
+        finally:
+            self._run(("worktree", "prune"))
+
 
 # The aliases make the adapter discoverable without changing the existing port name.
 GitRepositoryAdapterError = GitOperationError
@@ -185,3 +196,5 @@ class GitRepository(Protocol):
     def restore(self, snapshot: RepositorySnapshot) -> None: ...
     def is_clean(self) -> bool: ...
     def dirty_paths(self) -> tuple[str, ...]: ...
+    def add_worktree(self, path: Path | str, commit: str) -> None: ...
+    def remove_worktree(self, path: Path | str) -> None: ...

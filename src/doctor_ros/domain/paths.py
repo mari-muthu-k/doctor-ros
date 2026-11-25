@@ -103,7 +103,10 @@ class ArtifactPolicy:
             }
         ),
         "migrate": frozenset({"migration/changes.md", "migration/changes.json"}),
+        "verify": frozenset({"migration/verification.md", "migration/verification.json"}),
     }
+    # Verify also writes baseline and per-robot evidence below these directories.
+    _VERIFY_PREFIXES: tuple[str, ...] = ("migration/baseline/", "migration/verification/")
 
     def normalize(self, path: Path | str) -> str:
         return _normalize_relative_value(path)
@@ -128,6 +131,11 @@ class ArtifactPolicy:
             )
         if stage == "build" and normalized.startswith("migration/logs/"):
             return normalized != "migration/logs/"
+        if stage == "verify":
+            return not source_path and any(
+                normalized.startswith(prefix) and normalized != prefix.rstrip("/")
+                for prefix in self._VERIFY_PREFIXES
+            )
         return stage == "migrate" and source_path and not normalized.startswith("migration/")
 
     def validate(

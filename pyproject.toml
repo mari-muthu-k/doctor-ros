@@ -20,6 +20,8 @@ dependencies = [
   "tree-sitter>=0.23",
   "tree-sitter-cpp>=0.23",
   "tomli>=2.0; python_version < '3.11'",
+  # Pure-Python ROS 1/ROS 2 bag conversion and reading for verify.
+  "rosbags<0.11,>=0.10",
 ]
 
 [dependency-groups]
@@ -38,6 +40,12 @@ Changelog = "https://github.com/mari-muthu-k/doctor-ros/releases"
 doctor-ros-mcp = "doctor_ros.mcp_server:main"
 doctor-ros = "doctor_ros.cli:main"
 
+[tool.pytest.ini_options]
+markers = [
+  "ros_containers: runs real Docker/Podman ROS containers; opt in with `pytest -m ros_containers`",
+]
+addopts = "-m 'not ros_containers'"
+
 [tool.hatch.version]
 path = "src/doctor_ros/__about__.py"
 
@@ -46,6 +54,10 @@ packages = ["src/doctor_ros"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/doctor_ros/data/jazzy.Dockerfile" = "doctor_ros/data/jazzy.Dockerfile"
+"src/doctor_ros/data/noetic.Dockerfile" = "doctor_ros/data/noetic.Dockerfile"
+"src/doctor_ros/data/jazzy-sim.Dockerfile" = "doctor_ros/data/jazzy-sim.Dockerfile"
+"src/doctor_ros/data/ros1_probe.py" = "doctor_ros/data/ros1_probe.py"
+"src/doctor_ros/data/ros2_probe.py" = "doctor_ros/data/ros2_probe.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]

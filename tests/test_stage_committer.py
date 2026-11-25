@@ -219,3 +219,28 @@ def test_missing_recorded_branch_refuses_commit_to_source_or_other_branch(tmp_pa
     assert result.outcome == "failure"
     assert result.diagnostics[0].code == "migration_branch_missing"
     assert not git.commits
+
+
+def test_verify_rejects_unrelated_pending_migration_branch_work(tmp_path):
+    git = FakeGit(tmp_path, branch="ros2-jazzy", dirty=("README.md",))
+
+    result = StageCommitter(git).commit(
+        context(tmp_path), "verify", "success", ("migration/verification.json",)
+    )
+
+    assert result.outcome == "failure"
+    assert result.diagnostics[0].code == "artifact_policy_violation"
+    assert not git.staged
+    assert not git.commits
+
+
+def test_build_includes_pending_migration_branch_source_fix(tmp_path):
+    git = FakeGit(tmp_path, branch="ros2-jazzy", dirty=("src/fix.py",))
+
+    result = StageCommitter(git).commit(
+        context(tmp_path), "build", "success", ("migration/logs/build.json",)
+    )
+
+    assert result.succeeded
+    assert git.staged == [("migration/logs/build.json", "src/fix.py")]
+    assert git.commits == ["build: success"]
