@@ -7,7 +7,7 @@ Implement the Python foundation for F0–F3 and F10: repository-safe setup, ROS 
 ## Tasks
 
 - [x] 1.1 Establish the shared Python foundation, package metadata, and its required tests if it's not created already.
-  - Create `pyproject.toml` from the start with the standard Hatchling build backend, distribution name `doctor-ros-mcp`, src-layout package `src/doctor_ros/`, Python `>=3.10`, Apache-2.0 license, repository `README.md` as the long description, project URLs, and one authoritative version location in `src/doctor_ros/__about__.py` set exactly to `0.1.0.dev0`; state that the first real release will be `0.1.0`.
+  - Create `pyproject.toml` from the start with the standard Hatchling build backend, distribution name `doctor-ros-mcp`, src-layout package `src/doctor_ros/`, Python `>=3.10`, Apache-2.0 license, repository `README.md` as the long description, project URLs, and one authoritative version location in `src/doctor_ros/__about__.py` set exactly to `0.1.0`; state that the first real release will be `0.1.0`.
   - Configure package data so bundled Dockerfiles under `src/doctor_ros/data/` are included in both wheel and sdist distributions, and define exactly two console scripts: `doctor-ros-mcp` for the MCP server and `doctor-ros` for the CLI.
   - Create the `src/doctor_ros/` package, domain models, result types, structured diagnostics, request/result models, port protocols, normalized repository-relative path handling, and the `ArtifactPolicy` boundary.
   - Implement models and protocols for repository snapshots, stage context, Fleet Interface records, migration changes and TODO markers, build configuration and requests, diagnostics, service outcomes, and scope status.

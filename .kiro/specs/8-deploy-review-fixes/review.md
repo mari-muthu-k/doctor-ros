@@ -13,5 +13,5 @@ Scope: `fleet_config...HEAD` for Spec 4 production changes under `src/doctor_ros
 - Rollback instructions restore the recorded ROS 1 source branch/baseline, restart the bridge, and restore `navigation_stack: ros1_move_base`.
 - Settings validation rejects non-integer/out-of-range DDS domain IDs, invalid discovery values, peers, master URIs, durations, and rollout permutations. Bridge and QoS entries share their selected QoS values.
 - Deploy/report renderers sort generated content and use only artifact-relative paths. The report escapes dynamic values, includes no scripts or external URLs, and report writes are bounded to `migration/report.html`.
-- `plugin.json` and `mcp.json` match version `0.1.0.dev0` and the checked Agent Plugins schema fixtures. The self-repair hook explicitly honors `repair_allowed` and the three-attempt server limit.
+- `plugin.json` and `mcp.json` match version `0.1.0` and the checked Agent Plugins schema fixtures. The self-repair hook explicitly honors `repair_allowed` and the three-attempt server limit.
 - The shared-master bridge, emergency-stop schema, Power loading, and container-runtime limits are documented in Spec 4's Known limits and are accepted for this review. No Windows path defect was established.
