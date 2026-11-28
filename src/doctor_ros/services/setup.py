@@ -8,7 +8,39 @@ from typing import Any
 from doctor_ros.domain.branches import InvalidBranchName, validate_branch_name
 from doctor_ros.domain.models import Diagnostic, SetupRequest, SetupResult, SetupState, StageContext
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
-from doctor_ros.ports.git import GitRepository
+from doctor_ros.ports.git import GitRepository, layout_of
+from doctor_ros.ports.state_store import FilesystemStateStore, StateStore, state_store_for
+from doctor_ros.ports.git_layout import RepositoryNotFound
+from doctor_ros.services.repository import missing_repository_diagnostic, subfolder_confirmation
+
+
+class OwnershipIndex:
+    """Read-only view of which fleet folder owns which migration branch."""
+
+    def __init__(self, git: GitRepository):
+        self._git = git
+
+    def _state_files(self) -> list[Path]:
+        layout = getattr(self._git, "layout", None)
+        if layout is None:
+            return []
+        base = layout.common_dir / "doctor-ros"
+        return [base / "state.yaml", *sorted((base / "fleets").glob("*/state.yaml"))]
+
+    def owner_of(self, branch: str, exclude_prefix: str | None = None) -> str | None:
+        """Fleet prefix of the fleet that created ``branch``, else None."""
+        for path in self._state_files():
+            try:
+                state = SetupState.from_yaml(path.read_text(encoding="utf-8"))
+            except Exception:  # unreadable files are ignored
+                continue
+            if (
+                state.migration_branch == branch
+                and state.doctor_ros_created_branch
+                and state.fleet_prefix != exclude_prefix
+            ):
+                return state.fleet_prefix
+        return None
 
 
 class SetupService:
@@ -21,11 +53,36 @@ class SetupService:
     def __init__(self, git: GitRepository, filesystem: FileSystem | None = None):
         self.git = git
         self.filesystem = filesystem or FileSystemAdapter(git.root)
+        self._state_store: StateStore | None = None
+        self.ownership = OwnershipIndex(git)
+
+    @property
+    def state_store(self) -> StateStore:
+        # Resolved lazily: the Git layout needs a real repository.
+        if self._state_store is None:
+            self._state_store = state_store_for(self.git, self.filesystem)
+        return self._state_store
 
     def load_state(self) -> SetupState | None:
-        if not self.filesystem.exists(self.STATE_PATH):
+        if not self.state_store.exists():
             return None
-        return SetupState.from_yaml(self.filesystem.read_text(self.STATE_PATH))
+        return SetupState.from_yaml(self.state_store.read_text())
+
+    def _conflict(self, branch: str, owner: str, default: bool) -> SetupResult:
+        where = f"fleet folder '{owner}'" if owner else "the top-level fleet"
+        return SetupResult(
+            outcome="failure",
+            diagnostics=(
+                self._diagnostic(
+                    "migration_branch_selection_required"
+                    if default
+                    else "alternative_branch_exists",
+                    f"the migration branch {branch} already belongs to {where}; provide an unused alternative branch name.",
+                    configured_value=branch,
+                ),
+            ),
+            data={"owner_fleet_prefix": owner, "unavailable_branch": branch},
+        )
 
     def _context(self, state: SetupState) -> StageContext:
         return StageContext(
@@ -56,8 +113,21 @@ class SetupService:
             data={"affected_paths": list(snapshot.dirty_paths)},
         )
 
-    def _rollback(self, repository_snapshot, filesystem_snapshot) -> tuple[Diagnostic, ...]:
+    def _rollback(
+        self, repository_snapshot, filesystem_snapshot, state_snapshot=None, restore_state=False
+    ) -> tuple[Diagnostic, ...]:
         diagnostics: list[Diagnostic] = []
+        if restore_state:
+            try:
+                self.state_store.restore(state_snapshot)
+            except Exception as exc:
+                diagnostics.append(
+                    self._diagnostic(
+                        "rollback_failed",
+                        "State file rollback failed.",
+                        cause=str(exc),
+                    )
+                )
         try:
             self.git.restore(repository_snapshot)
         except Exception as exc:  # rollback errors must not hide the primary failure
@@ -108,11 +178,43 @@ class SetupService:
             )
 
         try:
-            snapshot = self.git.snapshot()
-            # Setup writes only these two files; tracked content is restored by Git.
-            filesystem_snapshot = self.filesystem.snapshot(
-                paths=(self.STATE_PATH, self.COMMITTED_STATE_PATH)
+            layout = layout_of(self.git)
+        except RepositoryNotFound:
+            return SetupResult(
+                outcome="failure",
+                diagnostics=(
+                    missing_repository_diagnostic(self.git.root, stage="setup"),
+                ),
             )
+        if layout.is_subfolder and not request.confirm_subfolder:
+            try:
+                has_state = self.state_store.exists()
+            except Exception:
+                has_state = False
+            if not has_state:
+                diagnostic, payload = subfolder_confirmation(
+                    layout, request.branch or self.DEFAULT_BRANCH
+                )
+                return SetupResult(
+                    outcome="subfolder_confirmation_required",
+                    diagnostics=(diagnostic,),
+                    migration_branch=None,
+                    committed=False,
+                    data=payload,
+                )
+
+        legacy_store = isinstance(self.state_store, FilesystemStateStore)
+        try:
+            snapshot = self.git.snapshot()
+            # Setup writes only the state files; tracked content is restored by Git.
+            filesystem_snapshot = self.filesystem.snapshot(
+                paths=(
+                    (self.STATE_PATH, self.COMMITTED_STATE_PATH)
+                    if legacy_store or not layout.is_subfolder
+                    else (self.COMMITTED_STATE_PATH,)
+                )
+            )
+            state_snapshot = None if legacy_store else self.state_store.snapshot()
         except Exception as exc:
             return SetupResult(
                 outcome="failure",
@@ -137,7 +239,7 @@ class SetupService:
                     self._diagnostic(
                         "invalid_state_file",
                         "the authoritative Doctor ROS state file could not be read.",
-                        path=self.STATE_PATH,
+                        path=self.state_store.display_path,
                         cause=str(exc),
                     ),
                 ),
@@ -174,6 +276,24 @@ class SetupService:
             )
 
         requested = request.branch or self.DEFAULT_BRANCH
+        # Branch ownership is per fleet folder. Another fleet's migration branch is
+        # never reused, and setup never starts from it (it carries that fleet's commit).
+        active_owner = self.ownership.owner_of(snapshot.active_branch, layout.prefix)
+        if active_owner is not None:
+            return SetupResult(
+                outcome="failure",
+                diagnostics=(
+                    self._diagnostic(
+                        "migration_branch_selection_required",
+                        f"the active branch {snapshot.active_branch} is the migration branch of fleet folder '{active_owner}'; check out the source branch first.",
+                        configured_value=snapshot.active_branch,
+                    ),
+                ),
+                data={"owner_fleet_prefix": active_owner, "active_branch": snapshot.active_branch},
+            )
+        requested_owner = self.ownership.owner_of(requested, layout.prefix)
+        if requested_owner is not None:
+            return self._conflict(requested, requested_owner, requested == self.DEFAULT_BRANCH)
         default_exists = self.DEFAULT_BRANCH in snapshot.local_branches
         if default_exists:
             # An absent state file means an existing default branch is not proven
@@ -222,15 +342,19 @@ class SetupService:
                 clean_working_tree=True,
                 doctor_ros_created_branch=created_branch,
                 setup_outcome="success",
+                fleet_prefix=layout.prefix,
+                subfolder_confirmed=layout.is_subfolder,
             )
-            self.filesystem.write_text_atomic(self.STATE_PATH, state.to_yaml())
+            self.state_store.write_text_atomic(state.to_yaml())
             self.filesystem.write_text_atomic(self.COMMITTED_STATE_PATH, state.to_yaml())
             self.git.stage((self.COMMITTED_STATE_PATH,))
             self.git.commit("setup: success")
             if self.git.active_branch() != selected_branch or not self.git.is_clean():
                 raise RuntimeError("setup commit did not leave the selected branch clean")
         except Exception as exc:
-            rollback_diagnostics = self._rollback(snapshot, filesystem_snapshot)
+            rollback_diagnostics = self._rollback(
+                snapshot, filesystem_snapshot, state_snapshot, restore_state=not legacy_store
+            )
             diagnostics = (
                 self._diagnostic(
                     "migration_branch_selection_failed",

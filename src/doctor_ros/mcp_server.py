@@ -32,6 +32,9 @@ from doctor_ros.domain.fleet_profile import FleetConfigRequest
 from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
+from doctor_ros.ports.git_layout import RepositoryNotFound
+from doctor_ros.ports.state_store import state_store_for
+from doctor_ros.services.repository import missing_repository_diagnostic, resolve_repository
 from doctor_ros.serialization import deploy_summary, fleet_config_summary, verification_summary
 from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE
 from doctor_ros.services.staging import StageContextError, StageContextLoader
@@ -88,7 +91,7 @@ _COMMON_PROPERTIES: dict[str, Any] = {
 
 
 def _schema(*, build: bool = False, verify: bool = False, fleet_config: bool = False,
-            deploy: bool = False) -> dict[str, Any]:
+            deploy: bool = False, analyze: bool = False) -> dict[str, Any]:
     properties: dict[str, Any] = dict(_COMMON_PROPERTIES)
     if deploy:
         properties["target"] = {
@@ -123,11 +126,17 @@ def _schema(*, build: bool = False, verify: bool = False, fleet_config: bool = F
             "package_name": {"type": "string"},
             "env": {"type": "object", "additionalProperties": {"type": "string"}},
         })
+    if analyze:
+        properties["confirm_subfolder"] = {
+            "type": "boolean", "default": False,
+            "description": "Set to true after the user confirms that the repository folder, a subfolder of a "
+                           "larger Git repository, is the fleet root. Used after subfolder_confirmation_required.",
+        }
     return {"type": "object", "properties": properties, "additionalProperties": False}
 
 
 _TOOL_DEFINITIONS = (
-    ToolDefinition("analyze", "Inventory a ROS 1 migration workspace.", _schema()),
+    ToolDefinition("analyze", "Inventory a ROS 1 migration workspace.", _schema(analyze=True)),
     ToolDefinition("migrate", "Apply deterministic ROS 1 to ROS 2 migration rules.", _schema()),
     ToolDefinition("build", "Build migrated ROS 2 source in a configured Jazzy container.", _schema(build=True)),
     ToolDefinition(
@@ -236,7 +245,8 @@ def _state_path(root: Path, value: str | None) -> Path | None:
 def _load_context(root: Path, state_value: str | None) -> StageContext:
     try:
         state = _state_path(root, state_value)
-        loader = StageContextLoader(FileSystemAdapter(root))
+        filesystem = FileSystemAdapter(root)
+        loader = StageContextLoader(filesystem, state_store_for(GitRepositoryAdapter(root), filesystem))
         if state is not None:
             # A supplied state file may only restate the authoritative record.
             return loader.load_with_override(root, state.read_text(encoding="utf-8"))
@@ -277,7 +287,7 @@ def _service_payload(tool_name: str, result: Any) -> dict[str, Any]:
         }
     payload = _jsonable(payload)
     outcome = payload.get("outcome", "failure")
-    if outcome not in ("success", "failure", "incomplete"):
+    if outcome not in ("success", "failure", "incomplete", "subfolder_confirmation_required"):
         outcome = "failure"
     payload["outcome"] = outcome
     payload["completed"] = outcome == "success"
@@ -296,6 +306,19 @@ def _service_payload(tool_name: str, result: Any) -> dict[str, Any]:
     if deploy is not None:
         payload["deploy"] = deploy
     return payload
+
+
+def _missing_repository_payload(tool_name: str, root: Path) -> dict[str, Any]:
+    diagnostic = missing_repository_diagnostic(root, stage=tool_name)
+    return {
+        "tool": tool_name,
+        "outcome": "failure",
+        "completed": False,
+        "diagnostics": [diagnostic.to_dict()],
+        "migration_branch": None,
+        "committed": False,
+        "data": {},
+    }
 
 
 def _fleet_config_request(context: StageContext, args: Mapping[str, Any]) -> FleetConfigRequest:
@@ -358,13 +381,24 @@ def dispatch_tool(
         raise MCPError(-32602, f"unknown tool: {name}")
     args = _validate_arguments(name, arguments)
     root = _repository_root(args)
+    is_aws = name == "deploy" and _deploy_target(args) == "aws"
+    if services is None and service_factory is None and not is_aws:
+        try:
+            resolve_repository(root)
+        except RepositoryNotFound:
+            return _missing_repository_payload(name, root)
     container = services if services is not None else (service_factory or create_services)(root)
-    if name == "deploy" and _deploy_target(args) == "aws":
+    if is_aws:
         # Rejected before any state, Git or file access: aws is F9 (Spec 5).
         result = _service(container, "deploy").deploy(DeployRequest(None, "aws"))
     elif name == "analyze":
         result = _service(container, "analysis").analyze(
-            AnalysisRequest(root, _optional_branch(args), _optional_string(args, "robot_id"))
+            AnalysisRequest(
+                root,
+                _optional_branch(args),
+                _optional_string(args, "robot_id"),
+                confirm_subfolder=_optional_bool(args, "confirm_subfolder"),
+            )
         )
     else:
         branch = _optional_branch(args)

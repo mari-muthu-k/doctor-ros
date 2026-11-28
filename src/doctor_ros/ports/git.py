@@ -6,7 +6,10 @@ import hashlib
 from pathlib import Path
 from typing import Protocol, Sequence
 
+from doctor_ros.domain.branches import validate_branch_name
+from doctor_ros.domain.layout import GitLayout
 from doctor_ros.domain.models import RepositorySnapshot
+from .git_layout import resolve_git_layout
 from .process import ProcessResult, ProcessRunner
 
 
@@ -26,10 +29,26 @@ class GitRepositoryAdapter:
     def __init__(self, root: Path | str, process_runner: ProcessRunner | None = None):
         self._root = Path(root).expanduser().resolve()
         self._runner = process_runner or ProcessRunner()
+        self._layout: GitLayout | None = None
 
     @property
     def root(self) -> Path:
         return self._root
+
+    @property
+    def layout(self) -> GitLayout:
+        """Git top level, prefix and directories of the fleet folder (cached)."""
+        if self._layout is None:
+            self._layout = resolve_git_layout(self._root, self._runner)
+        return self._layout
+
+    def _prefix(self) -> str:
+        return self.layout.prefix
+
+    def fleet_path_in(self, worktree: Path | str) -> Path:
+        """Fleet folder inside a worktree of the same repository."""
+        prefix = self._prefix()
+        return Path(worktree) / prefix if prefix else Path(worktree)
 
     def _run(self, arguments: Sequence[str]) -> ProcessResult:
         result = self._runner.run(("git", *arguments), cwd=str(self._root))
@@ -49,7 +68,17 @@ class GitRepositoryAdapter:
         return self._run(("rev-parse", "--verify", f"{target}^{{commit}}")).stdout.strip()
 
     def _status(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-        output = self._run(("status", "--porcelain=v1", "-z", "--untracked-files=all")).stdout
+        output = self._run(
+            ("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+        ).stdout
+        marker = f"{self._prefix()}/" if self._prefix() else ""
+
+        def relative(raw: str) -> str | None:
+            value = raw.replace("\\", "/")
+            if not marker:
+                return value
+            return value[len(marker) :] if value.startswith(marker) else None
+
         staged: set[str] = set()
         unstaged: set[str] = set()
         untracked: set[str] = set()
@@ -62,18 +91,21 @@ class GitRepositoryAdapter:
                 continue
             status = record[:2]
             path = record[3:] if len(record) >= 4 else ""
+            local = relative(path)
             if status == "??":
-                untracked.add(path.replace("\\", "/"))
+                if local is not None:
+                    untracked.add(local)
                 continue
-            if len(status) >= 1 and status[0] not in (" ", "?"):
-                staged.add(path.replace("\\", "/"))
-            if len(status) >= 2 and status[1] not in (" ", "?"):
-                unstaged.add(path.replace("\\", "/"))
+            if local is not None and len(status) >= 1 and status[0] not in (" ", "?"):
+                staged.add(local)
+            if local is not None and len(status) >= 2 and status[1] not in (" ", "?"):
+                unstaged.add(local)
             # With -z, rename/copy records carry the old path as a following token.
             if status[0] in ("R", "C") and index < len(records) and records[index]:
-                old_path = records[index].replace("\\", "/")
+                old_path = relative(records[index])
                 index += 1
-                staged.add(old_path)
+                if old_path is not None:
+                    staged.add(old_path)
         return tuple(sorted(staged)), tuple(sorted(unstaged)), tuple(sorted(untracked))
 
     def _tracked_hashes(self) -> dict[str, str]:
@@ -117,7 +149,9 @@ class GitRepositoryAdapter:
         self._run(("branch", "--end-of-options", name, at_commit))
 
     def checkout(self, name: str) -> None:
-        self._run(("checkout", "--quiet", "--end-of-options", name, "--"))
+        # git 2.34 reads --end-of-options as a reference here, so validate the name instead.
+        validate_branch_name(name)
+        self._run(("checkout", "--quiet", name, "--"))
 
     def stage(self, paths: Sequence[str]) -> None:
         values = tuple(paths)
@@ -125,7 +159,11 @@ class GitRepositoryAdapter:
             self._run(("add", "--", *values))
 
     def commit(self, message: str) -> str:
-        self._run(("commit", "--no-edit", "-m", message))
+        if self._prefix():
+            # Only the fleet folder is committed, even if the user staged other files.
+            self._run(("commit", "--no-edit", "-m", message, "--", "."))
+        else:
+            self._run(("commit", "--no-edit", "-m", message))
         return self.head_commit()
 
     def unstage(self, paths: Sequence[str]) -> None:
@@ -150,7 +188,12 @@ class GitRepositoryAdapter:
         for name in sorted(current - snapshot.local_branches):
             self._run(("update-ref", "-d", f"refs/heads/{name}"))
         if snapshot.is_clean:
-            self._run(("reset", "--quiet", "--hard", "HEAD"))
+            if self._prefix():
+                # Keep changes outside the fleet folder.
+                self._run(("reset", "--quiet", "HEAD", "--", "."))
+                self._run(("checkout", "HEAD", "--", "."))
+            else:
+                self._run(("reset", "--quiet", "--hard", "HEAD"))
 
     def is_clean(self) -> bool:
         return not self.dirty_paths()
@@ -171,6 +214,17 @@ class GitRepositoryAdapter:
             self._run(("worktree", "prune"))
 
 
+def layout_of(git: object) -> GitLayout:
+    """Layout of a Git port; fakes without one count as top-level fleets."""
+    layout = getattr(git, "layout", None)
+    if isinstance(layout, GitLayout):
+        return layout
+    root = Path(getattr(git, "root")).resolve()
+    return GitLayout(
+        fleet_root=root, top_level=root, prefix="", git_dir=root / ".git", common_dir=root / ".git"
+    )
+
+
 # The aliases make the adapter discoverable without changing the existing port name.
 GitRepositoryAdapterError = GitOperationError
 RealGitRepository = GitRepositoryAdapter
@@ -181,6 +235,7 @@ __all__ = [
     "GitRepositoryAdapter",
     "GitRepositoryAdapterError",
     "RealGitRepository",
+    "layout_of",
 ]
 
 
@@ -204,3 +259,4 @@ class GitRepository(Protocol):
     def dirty_paths(self) -> tuple[str, ...]: ...
     def add_worktree(self, path: Path | str, commit: str) -> None: ...
     def remove_worktree(self, path: Path | str) -> None: ...
+    def fleet_path_in(self, worktree: Path | str) -> Path: ...

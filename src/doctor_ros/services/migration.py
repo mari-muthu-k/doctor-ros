@@ -17,6 +17,7 @@ from doctor_ros.domain.models import (
 )
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
+from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
@@ -70,15 +71,16 @@ class MigrationService:
                 "migration request does not identify the injected repository root.",
                 configured_value=str(request.context.repository_root),
             ),)
-        if not self.filesystem.exists(StageContextLoader.STATE_PATH):
+        state_store = state_store_for(self.git, self.filesystem)
+        if not state_store.exists():
             return request.context, ()
         try:
-            return StageContextLoader(self.filesystem).load(root), ()
+            return StageContextLoader(self.filesystem, state_store).load(root), ()
         except StageContextError as exc:
             return None, (self._diagnostic(
                 "invalid_stage_context",
                 str(exc),
-                path=StageContextLoader.STATE_PATH,
+                path=state_store.display_path,
                 cause=str(exc),
             ),)
 

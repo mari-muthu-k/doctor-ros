@@ -8,7 +8,7 @@ from typing import Any, Literal, Mapping
 
 from .paths import normalize_repository_relative_path
 
-Outcome = Literal["success", "failure", "incomplete"]
+Outcome = Literal["success", "failure", "incomplete", "subfolder_confirmation_required"]
 Topology = Literal["shared_ros_master", "multiple_ros_masters", "unresolved"]
 EndpointKind = Literal["topic", "service", "action"]
 Scope = Literal["robot", "fleet"]
@@ -143,6 +143,13 @@ class StageContext:
         )
 
 
+def _no_object_repr(value: Any) -> Any:
+    """Replace a Python object repr such as ``<ast.Name object at 0x..>`` with ``unresolved``."""
+    if isinstance(value, str) and value.startswith("<") and " object at 0x" in value:
+        return "unresolved"
+    return value
+
+
 @dataclass(frozen=True)
 class InterfaceEndpoint:
     kind: EndpointKind
@@ -163,7 +170,7 @@ class InterfaceEndpoint:
             raise ValueError("robot-scoped endpoint requires robot_id")
         if self.scope == "fleet" and self.robot_id is not None:
             raise ValueError("fleet-scoped endpoint cannot have robot_id")
-        object.__setattr__(self, "qos", dict(self.qos))
+        object.__setattr__(self, "qos", {str(k): _no_object_repr(v) for k, v in dict(self.qos).items()})
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -390,6 +397,7 @@ class BuildConfiguration:
 class SetupRequest:
     repository_root: Path
     branch: str = "ros2-jazzy"
+    confirm_subfolder: bool = False
 
 
 @dataclass(frozen=True)
@@ -397,6 +405,7 @@ class AnalysisRequest:
     repository_root: Path
     branch: str | None = None
     robot_id: str | None = None
+    confirm_subfolder: bool = False
 
 
 @dataclass(frozen=True)
@@ -451,7 +460,7 @@ class ServiceResult:
     data: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.outcome not in ("success", "failure", "incomplete"):
+        if self.outcome not in ("success", "failure", "incomplete", "subfolder_confirmation_required"):
             raise ValueError(f"unsupported outcome: {self.outcome}")
         object.__setattr__(self, "diagnostics", tuple(self.diagnostics))
         object.__setattr__(self, "data", dict(self.data))
@@ -523,6 +532,8 @@ class SetupState:
     clean_working_tree: bool
     doctor_ros_created_branch: bool
     setup_outcome: Outcome = "success"
+    fleet_prefix: str = ""
+    subfolder_confirmed: bool = False
 
     def __post_init__(self) -> None:
         if self.schema_version != 1:
@@ -536,7 +547,7 @@ class SetupState:
             raise ValueError(f"unsupported setup outcome: {self.setup_outcome}")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "schema_version": self.schema_version,
             "source_branch": self.source_branch,
             "migration_branch": self.migration_branch,
@@ -545,6 +556,11 @@ class SetupState:
             "doctor_ros_created_branch": self.doctor_ros_created_branch,
             "setup_outcome": self.setup_outcome,
         }
+        # Only subfolder fleets carry these keys, so top-level state stays byte-identical.
+        if self.fleet_prefix:
+            data["fleet_prefix"] = self.fleet_prefix
+            data["subfolder_confirmed"] = self.subfolder_confirmed
+        return data
 
     def to_yaml(self) -> str:
         """Render the deliberately flat state schema without a YAML dependency."""
@@ -573,6 +589,12 @@ class SetupState:
             clean_working_tree=boolean("clean_working_tree"),
             doctor_ros_created_branch=boolean("doctor_ros_created_branch"),
             setup_outcome=str(data.get("setup_outcome", "success")),
+            fleet_prefix=str(data.get("fleet_prefix", "")),
+            subfolder_confirmed=(
+                str(data.get("subfolder_confirmed", "false")).lower() in ("true", "yes", "1")
+                if not isinstance(data.get("subfolder_confirmed"), bool)
+                else bool(data["subfolder_confirmed"])
+            ),
         )
 
     @classmethod
