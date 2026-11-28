@@ -35,6 +35,19 @@ In Kiro, open the Powers panel, choose **Add Custom Power**, then **Import power
 
 The Kiro docs do not yet describe how a Power ships steering files or hooks. If the Agent Hooks panel does not list "Doctor ROS verify self-repair" after you install the Power, copy `dev.kiro/hooks/verify-self-repair.json` into your workspace's `.kiro/hooks/` folder. If the rules are not applied, copy `dev.kiro/steering/doctor-ros-rules.md` into `.kiro/steering/`. The same rules are also in the `migrate-fleet` skill.
 
+## Example fleets
+
+Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). It is included here as a git submodule at `examples/`. The first fleet is `my_hospital_fleet`: three service robots in the AWS RoboMaker hospital world, using Gazebo and move_base.
+
+Clone with the submodule, or fetch it into an existing checkout:
+
+```text
+git clone --recurse-submodules https://github.com/mari-muthu-k/doctor-ros.git
+git submodule update --init examples
+```
+
+To test the Power, open the example-fleets repository as its own workspace in Kiro and install the Power there. `examples/` is for development only and is not shipped: the wheel and source archive contain only `src/doctor_ros` (plus tests and metadata in the source archive), `.kiroignore` excludes it from the Power, and the release workflow checks out without submodules.
+
 ## Release process
 
 The authoritative version is `src/doctor_ros/__about__.py` (`__version__`). Hatchling reads that value for both distributions. Update it before a release, run the checks below, and create a tag whose name is `v<version>`.

@@ -63,3 +63,5 @@ packages = ["src/doctor_ros"]
 
 [tool.hatch.build.targets.sdist]
 include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
+# examples/ is a git submodule (example-fleets) for development only; never ship it.
+exclude = ["/examples"]

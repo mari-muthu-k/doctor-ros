@@ -15,6 +15,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          # examples/ (example-fleets) is a dev-only submodule; keep it out of builds.
+          submodules: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
