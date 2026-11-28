@@ -1,4 +1,8 @@
-   # Doctor ROS
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mari-muthu-k/doctor-ros/main/assets/doctor-ros-mark.svg" alt="Doctor ROS logo" width="96" height="96">
+</p>
+
+# Doctor ROS
 
    A Kiro Power that moves ROS 1 robot fleets to ROS 2 Jazzy and Open-RMF,
    one robot at a time, while the rest of the fleet keeps working.
@@ -25,6 +29,7 @@ This repository is the Power. It follows the Agent Plugins format that Kiro Powe
 - `skills/`: `migrate-fleet`, `fill-fleet-profile` and `roll-out-fleet`
 - `dev.kiro/steering/doctor-ros-rules.md`: the Doctor ROS rules
 - `dev.kiro/hooks/verify-self-repair.json`: the bounded verify self-repair hook
+- `assets/doctor-ros-mark.svg`: the Doctor ROS logo
 
 In Kiro, open the Powers panel, choose **Add Custom Power**, then **Import power from GitHub** with the repository URL (or **Import power from a folder** with a local clone). `uv` must be installed for `uvx`.
 
