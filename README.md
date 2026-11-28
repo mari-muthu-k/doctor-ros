@@ -48,6 +48,40 @@ git submodule update --init examples
 
 To test the Power, open the example-fleets repository as its own workspace in Kiro and install the Power there. `examples/` is for development only and is not shipped: the wheel and source archive contain only `src/doctor_ros` (plus tests and metadata in the source archive), `.kiroignore` excludes it from the Power, and the release workflow checks out without submodules.
 
+## Test the Power against a local checkout
+
+To try unreleased code, point your own workspace MCP settings (not this repository's `mcp.json`) at a local checkout. The server command is `uvx --from <local doctor-ros path> doctor-ros-mcp`, which in MCP settings looks like this:
+
+```json
+{
+  "mcpServers": {
+    "doctor-ros": {
+      "command": "uvx",
+      "args": ["--from", "<local doctor-ros path>", "doctor-ros-mcp"]
+    }
+  }
+}
+```
+
+For the CLI, run it from the checkout with `uv run doctor-ros analyze <fleet folder>` (and `migrate`, `build`, `verify`, `fleet-config`, `deploy` the same way).
+
+The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.1.0` and is not changed by this. Installing the Power still starts the released server.
+
+## Fleets in a subfolder
+
+A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/my_hospital_fleet`. Doctor ROS then asks for confirmation before it changes anything:
+
+- **MCP:** the tool returns the outcome `subfolder_confirmation_required` with the Git top level, the fleet prefix and the migration branch. Confirm with the user, then call the same tool again with `confirm_subfolder: true`.
+- **CLI:** the command asks a `y/N` question on a terminal. Pass `--yes` (or `-y`) to confirm in advance. When the CLI is not interactive and `--yes` is missing, it prints the same outcome and exits with code 1 without changing anything.
+
+Details:
+
+- State is stored under `<git dir>/doctor-ros/`, keyed by the fleet folder, so it is never written inside the fleet folder.
+- Version 0.1.0 could leave a stray `.git` folder in the fleet subfolder. You can delete it yourself. Doctor ROS never reads it for state and never deletes it.
+- There is one migration branch per fleet folder, and only one branch is checked out per repository. Fleets in the same repository are migrated one after another.
+- Commits include only paths under the fleet folder.
+- Paths passed to `fleet_config` (`--config` on the CLI) must stay inside the fleet folder.
+
 ## Release process
 
 The authoritative version is `src/doctor_ros/__about__.py` (`__version__`). Hatchling reads that value for both distributions. Update it before a release, run the checks below, and create a tag whose name is `v<version>`.
