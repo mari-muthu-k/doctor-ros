@@ -1,0 +1,30 @@
+/* Doctor ROS dashboard. Colours come from doctor_ros.chart.style PALETTE (ink is new).
+   Text colours are checked against the ink, doom green and panel backgrounds (WCAG 4.5:1). */
+body{font-family:system-ui,sans-serif;margin:0;background:#0B0F0D;color:#EDF2EF;line-height:1.45}
+header.site{background:#123524;padding:.75rem 1.5rem;border-bottom:2px solid #4CC38A}
+header.site a{color:#EDF2EF;text-decoration:none}
+.logo svg{height:3rem;width:auto;vertical-align:middle}
+.logo-text{font-weight:bold;font-size:1.4rem;color:#4CC38A}
+main{max-width:72rem;margin:0 auto;padding:1rem 1.5rem 3rem}
+h1,h2{color:#4CC38A}
+h1{font-size:1.6rem}
+h2{font-size:1.25rem;border-bottom:1px solid #4CC38A;padding-bottom:.25rem;margin-top:2rem}
+a{color:#8FE3B8}
+.muted{color:#B9CCC1}
+.fleet-list{list-style:none;margin:0;padding:0}
+.fleet-row,.card{background:#1B4A33;color:#EDF2EF;padding:.6rem 1rem;margin:.6rem 0;border-left:4px solid #4CC38A}
+.fleet-row h2{border:0;margin:0 0 .25rem;font-size:1.15rem}
+.fleet-row .path,.path{color:#B9CCC1;font-family:monospace;word-break:break-all}
+.field{margin:.15rem 0}
+.state{font-weight:bold}
+.s-ok{color:#4CC38A}
+.s-bad{color:#FF9C94}
+.s-idle{color:#C4CEC8}
+.s-warn{color:#FFD27A}
+.note{color:#FFD27A}
+table{border-collapse:collapse;width:100%;background:#1B4A33}
+th,td{border:1px solid #123524;padding:.3rem .5rem;text-align:left;vertical-align:top;font-size:.9rem}
+th{color:#B9CCC1}
+iframe{width:100%;height:28rem;border:1px solid #4CC38A;background:#EDF2EF}
+.frame-note{color:#B9CCC1;margin:.25rem 0}
+.empty{background:#1B4A33;color:#EDF2EF;padding:1rem}
