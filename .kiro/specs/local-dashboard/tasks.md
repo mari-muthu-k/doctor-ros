@@ -121,7 +121,7 @@ Conventions for every Phase 1 task:
   - [x] 7.1 Build the view model, page renderers and web assets
     - Create `dashboard/pages/` (`dashboard_page.py`, `fleet_page.py`, `not_found.py`) and a single `build_fleet_view_model` used by both pages. Create `doctor_ros/web/` (`app.css`, `dashboard.html`, `fleet.html`, `icons.js`) with `{{slot}}` placeholders and `html.escape` on every dynamic value.
     - Use the Palette from `doctor_ros.chart.style`, the packaged logo from `read_logo_svg` with the `Doctor ROS` text fallback, no external `href`, `src`, `action` or `url()`, and text contrast of at least 4.5:1.
-    - Fleet page: report and chart each in `<iframe sandbox="" srcdoc="...">` with branch name and short hash, and the status texts `not generated yet`, `no migration recorded`, `file too large to show`, `Git read timed out`. Credits section with the total and entries. Reserved Open-RMF section with `Open-RMF view: coming in phase 2` and, for ROS 1 fleets, `Migrate this fleet to ROS 2 to use the Open-RMF view`. Empty list text `No fleets found in <Start_Folder>`.
+    - Fleet page: report and chart each in `<iframe sandbox="" srcdoc="...">` with branch name and short hash, and the status texts `Not generated yet`, `No migration yet`, `File too large to show`, `Git read timed out`. Credits section with the total and entries. Reserved Open-RMF section with `Live Open-RMF map, goals and robot edits are coming next.` and, for ROS 1 fleets, `Migrate this fleet to ROS 2 Jazzy first.`. Empty list text `No fleets found in <Start_Folder>`.
     - Commit: `add dashboard pages and web assets`
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.8, 6.1, 6.2, 6.3, 6.5, 6.6, 7.1, 7.2, 7.3, 7.4, 7.6, 7.7, 8.3, 8.4, 8.5, 8.6, 8.7, 8.9, 8.10, 9.3, 9.4_
 

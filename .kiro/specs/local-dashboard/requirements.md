@@ -148,9 +148,9 @@ Constraints for both phases: the server uses the Python standard library and sta
 #### Acceptance Criteria
 
 1. WHEN the Fleet_Page of a Discovered_Fleet is requested, THE Dashboard_Server SHALL respond with status 200 and a page that shows the fleet name, the fleet folder path, the ROS_Label, the Live_Status, the Running_Count and a link back to the Dashboard_Page.
-2. WHEN the Fleet_Page of a Discovered_Fleet is requested, THE Dashboard_Server SHALL include in the page a section for the report and the patient chart (Requirement 8), a section for the credits (Requirement 9) and a section reserved for the Open-RMF view (Requirement 12), each with a visible heading.
-3. WHILE the Open-RMF view is not built, THE Fleet_Page SHALL show in the reserved section the text `Open-RMF view: coming in phase 2`.
-4. WHILE the Open-RMF view is not built, IF the fleet is not a Migrated_Fleet, THEN THE Fleet_Page SHALL show in the reserved section the text `Migrate this fleet to ROS 2 to use the Open-RMF view` in addition to the text required by criterion 3.
+2. WHEN the Fleet_Page of a Discovered_Fleet is requested, THE Dashboard_Server SHALL include in the page a section for the report and the patient chart (Requirement 8), a section for the credits (Requirement 9) and a section reserved for the Open-RMF view (Requirement 12), each as a tab (Report, Patient chart, Kiro credits, Open-RMF) with a visible label; the Report tab is selected by default and the tabs work without script.
+3. WHILE the Open-RMF view is not built, THE Fleet_Page SHALL show in the reserved section the text `Live Open-RMF map, goals and robot edits are coming next.`.
+4. WHILE the Open-RMF view is not built, IF the fleet is not a Migrated_Fleet, THEN THE Fleet_Page SHALL show in the reserved section the text `Migrate this fleet to ROS 2 Jazzy first.` in addition to the text required by criterion 3.
 5. IF the `fleet_id` in the address is not a Discovered_Fleet, THEN THE Dashboard_Server SHALL respond with status 404 and a page that links to the Dashboard_Page, and SHALL perform no action.
 6. WHEN the Fleet_Page is requested, THE Dashboard_Server SHALL show the same ROS_Label, Live_Status and Running_Count that the Dashboard_Page shows for that fleet, derived by the rules of Requirements 4 and 5.
 7. IF the Live_Status query of Requirement 5 fails or exceeds its 10 second limit, THEN THE Fleet_Page SHALL show the Live_Status `unknown` and the Running_Count 0, and SHALL still show the other sections.
@@ -166,11 +166,11 @@ Constraints for both phases: the server uses the Python standard library and sta
 2. THE Dashboard_Server SHALL leave the checked-out branch, the index and the working tree of the repository unchanged while reading the Report_File and the Chart_File.
 3. THE Fleet_Page SHALL show the Report_File and the Chart_File each in its own frame with the sandbox attribute set to the empty value, so that the generated HTML cannot run scripts or reach the dashboard.
 4. THE Fleet_Page SHALL show the name of the Migration_Branch and the 7-character short commit hash of the commit from which each file was read.
-5. IF the Report_File or the Chart_File does not exist on the Migration_Branch, THEN THE Fleet_Page SHALL show the text `not generated yet` for that file and still show the other file.
-6. IF the fleet has no Migration_State, THEN THE Fleet_Page SHALL show the text `no migration recorded` in place of both files and SHALL NOT run any Git read of a Migration_Branch.
+5. IF the Report_File or the Chart_File does not exist on the Migration_Branch, THEN THE Fleet_Page SHALL show the text `Not generated yet` for that file and still show the other file.
+6. IF the fleet has no Migration_State, THEN THE Fleet_Page SHALL show the text `No migration yet` with the guidance `Ask Kiro to migrate this fleet with the Doctor ROS power. The report and patient chart show up here after the first stage commit.` in place of both files and SHALL NOT run any Git read of a Migration_Branch.
 7. IF the Migration_State names a Migration_Branch that does not exist locally or Git cannot read the Migration_Branch, THEN THE Fleet_Page SHALL show the Git error text in place of both files, still show the credits, and respond with status 200.
 8. THE Dashboard_Server SHALL serve each file with the response header `Content-Security-Policy: sandbox` and the content type `text/html; charset=utf-8`.
-9. IF a Report_File or Chart_File is larger than 5 MiB, THEN THE Fleet_Page SHALL show the text `file too large to show` for that file, SHALL NOT load its content, and still show the other file.
+9. IF a Report_File or Chart_File is larger than 5 MiB, THEN THE Fleet_Page SHALL show the text `File too large to show` for that file, SHALL NOT load its content, and still show the other file.
 10. IF the Git read of a file does not finish within 10 seconds, THEN THE Fleet_Page SHALL show the text `Git read timed out` for that file and still show the other file and the credits.
 
 ### Requirement 9: Kiro credits per fleet (Phase 1)
@@ -184,7 +184,7 @@ Constraints for both phases: the server uses the Python standard library and sta
 3. WHEN the Fleet_Page is requested, THE Dashboard_Server SHALL show the total of the credits amounts of the valid Credit_Entry records and the list of Credit_Entry records ordered by date, newest first, with entries of equal date shown in the order they appear in the Credits_File.
 4. THE Fleet_Page SHALL show the total as a number with 2 decimal places followed by a space and the word `credits`.
 5. WHEN the Fleet_Page is requested and the Credits_File does not exist, THE Dashboard_Server SHALL create the Credits_File as an empty template that explains the entry fields, and SHALL show a total of `0.00 credits` and the path of the file.
-6. IF a Credit_Entry is not valid, THEN THE Fleet_Page SHALL show that entry as `invalid entry` with its 1-based position in the file, leave it out of the total and still show the valid entries.
+6. IF a Credit_Entry is not valid, THEN THE Fleet_Page SHALL show that entry as `Invalid entry` with its 1-based position in the file, leave it out of the total and still show the valid entries.
 7. IF the Credits_File cannot be parsed, THEN THE Fleet_Page SHALL show a parse error that names the file path, show a total of `0.00 credits`, leave the Credits_File unchanged and still show the other sections of the Fleet_Page.
 8. IF the Credits_File cannot be created because the location is not writable, THEN THE Fleet_Page SHALL show an error that names the file path, show a total of `0.00 credits` and still show the other sections of the Fleet_Page.
 9. THE Credits_File template, the Fleet_Page and every dashboard response SHALL contain credits amounts only, and SHALL contain no token count and no model name.

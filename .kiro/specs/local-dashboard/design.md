@@ -579,8 +579,8 @@ the WCAG 2.1 contrast ratio between them is at least 4.5:1.
 ### Property 11: The Open-RMF placeholder text matches migration status exactly
 
 For any `FleetViewModel`, the Fleet_Page's reserved Open-RMF section always
-contains `Open-RMF view: coming in phase 2`, and additionally contains
-`Migrate this fleet to ROS 2 to use the Open-RMF view` if and only if the
+contains `Live Open-RMF map, goals and robot edits are coming next.`, and additionally contains
+`Migrate this fleet to ROS 2 Jazzy first.` if and only if the
 fleet's ROS_Label is `ROS 1` (not a Migrated_Fleet).
 
 **Validates: Requirements 7.3, 7.4**
@@ -608,7 +608,7 @@ inline, never executed) and the response carries
 
 ### Property 14: The 5 MiB size gate on report/chart files is exact
 
-For any file size, `GitReadOnlyReader` renders `file too large to show` without
+For any file size, `GitReadOnlyReader` renders `File too large to show` without
 ever fetching that file's content if and only if the size exceeds 5 MiB
 (5 × 1024 × 1024 bytes); at or below that size, content is fetched and rendered
 normally (subject to the file existing and the read not timing out).
@@ -673,13 +673,13 @@ response for other fleets.
 | Docker Compose missing/slow/erroring | `unknown` status, running_count 0, other fleets unaffected | 5.6 |
 | Logo missing/unreadable | Fallback text, still 200 | 6.3 |
 | Missing Web_Asset | 404, other requests keep serving | 6.8 |
-| No Migration_State for report/chart | `no migration recorded`, no branch read attempted | 8.6 |
-| Report/Chart file missing on branch | `not generated yet` for that file only | 8.5 |
+| No Migration_State for report/chart | `No migration yet`, no branch read attempted | 8.6 |
+| Report/Chart file missing on branch | `Not generated yet` for that file only | 8.5 |
 | Branch missing/unreadable for report/chart | Git error text shown, credits still shown, 200 | 8.7 |
-| Report/Chart file over 5 MiB | `file too large to show`, not fetched | 8.9, Property 14 |
+| Report/Chart file over 5 MiB | `File too large to show`, not fetched | 8.9, Property 14 |
 | Git read of report/chart times out (>10s) | `Git read timed out`, other file + credits unaffected | 8.10 |
 | Credits file missing | Created as empty template; `0.00 credits` shown | 9.5 |
-| Invalid individual credit entry | Shown as `invalid entry` at its position; excluded from total | 9.6, Property 16 |
+| Invalid individual credit entry | Shown as `Invalid entry` at its position; excluded from total | 9.6, Property 16 |
 | Whole credits file unparsable | Parse error naming the path; `0.00 credits`; file untouched | 9.7 |
 | Credits file location not writable | Error naming the path; `0.00 credits` | 9.8 |
 | Any uncaught handler exception | 500 with no internal detail; logged server-side only | general |
