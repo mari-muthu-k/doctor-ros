@@ -65,7 +65,7 @@ To try unreleased code, point your own workspace MCP settings (not this reposito
 
 For the CLI, run it from the checkout with `uv run doctor-ros analyze <fleet folder>` (and `migrate`, `build`, `verify`, `fleet-config`, `deploy` the same way).
 
-The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.1.0` and is not changed by this. Installing the Power still starts the released server.
+The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.1.1` and is not changed by this. Installing the Power still starts the released server.
 
 ## Fleets in a subfolder
 
@@ -111,6 +111,6 @@ uvx --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org
 
 Send an MCP `initialize` request followed by `tools/list` to the first command and verify the six tools `analyze`, `migrate`, `build`, `verify`, `fleet_config`, and `deploy`. In the same outside-checkout environment, verify that `from doctor_ros.resources import read_jazzy_dockerfile` returns content containing `FROM ros:jazzy`, `rosdep update`, and `colcon`. These checks prove that stdio startup and installed package resources do not depend on a repository checkout.
 
-`.github/workflows/release.yml` runs the test suite, builds both artifacts, checks them with Twine, and verifies the pushed `v<version>` tag against `__about__.py`. A separate `publish` job, which runs only for tags and is the only job allowed to request an OIDC identity token, publishes to PyPI with the trusted-publishing action; no PyPI token is stored. Configure the trusted publisher on PyPI with the workflow `release.yml` and the GitHub environment `pypi`, and create that environment in the repository settings, before pushing a release tag. This repository does not claim any additional hosted deployment service.
+`.github/workflows/release.yml` runs the test suite, builds both artifacts, checks them with Twine, and verifies the pushed `v<version>` tag against `__about__.py`. A separate `publish` job, which runs only on a manual `workflow_dispatch` run (a tag push runs the checks but does not publish) and is the only job allowed to request an OIDC identity token, publishes to PyPI with the trusted-publishing action; no PyPI token is stored. Configure the trusted publisher on PyPI with the workflow `release.yml` and the GitHub environment `pypi`, and create that environment in the repository settings, before starting the publish run. This repository does not claim any additional hosted deployment service.
 
 Do not publish to real PyPI as part of ordinary development or TestPyPI validation. A real PyPI release requires explicit approval after the TestPyPI smoke checks pass. The `0.1.0` real-PyPI `uvx` check is intentionally a separate post-approval step.

@@ -5,7 +5,7 @@ license: "Apache-2.0"
 compatibility: "Needs uv (for uvx), Git and Docker or Podman for build and verify. Runs on Windows, macOS and Linux."
 metadata:
   author: "Doctor ROS contributors"
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Migrate a ROS 1 fleet with Doctor ROS
