@@ -38,6 +38,7 @@ from doctor_ros.services.staging import StageContextError, StageContextLoader
 from doctor_ros.services.wiring import create_service_bundle
 
 COMMANDS = ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
+DASHBOARD_COMMAND = "start"
 
 
 class CliError(ValueError):
@@ -153,6 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--target", choices=DEPLOY_TARGETS, default="site",
         help="deployment target (default: site; aws is not supported yet and is rejected)",
     )
+
+    start = subparsers.add_parser(DASHBOARD_COMMAND, help="serve the local dashboard")
+    start.add_argument("-r", "--repository", "--repo", dest="repository", default=argparse.SUPPRESS,
+                       help="folder to scan for fleets (default: current directory)")
+    start.add_argument("--port", default="8765", help="port on 127.0.0.1 (default: 8765)")
     return parser
 
 
@@ -556,6 +562,11 @@ def main(
     except SystemExit as exc:
         # argparse has already emitted the parse diagnostic (or help text).
         return int(exc.code) if isinstance(exc.code, int) else 2
+
+    if arguments.command == DASHBOARD_COMMAND:
+        from doctor_ros.dashboard.cli_entry import run_dashboard
+
+        return run_dashboard(arguments)
 
     machine = bool(getattr(arguments, "json_output", False)) or getattr(arguments, "output", "text") == "json"
     interactive = not machine and _stdin_is_tty()
