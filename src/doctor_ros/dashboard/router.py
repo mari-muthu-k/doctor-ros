@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import unquote, urlsplit
 
+from doctor_ros.dashboard.scanner import FleetScanError
 from doctor_ros.dashboard.web_assets import content_type_of, read_web_asset
 
 STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -55,16 +56,26 @@ class DashboardApp:
             body = read_web_asset(argument)
             if body is None:
                 return self._not_found()
-            return Response(200, {"Content-Type": content_type_of(argument)}, body)
-        fleet = next((item for item in self.scanner.scan() if item.fleet_id == argument), None)
+            headers = {"Content-Type": content_type_of(argument), "X-Content-Type-Options": "nosniff"}
+            return Response(200, headers, body)
+        fleet_id, _, which = argument.partition("/")
+        try:
+            fleet = next((item for item in self.scanner.scan() if item.fleet_id == fleet_id), None)
+        except FleetScanError:
+            fleet = None
         if fleet is None:
             return self._not_found()
+        if kind == "file":
+            return self.pages.render_file(self, fleet, which)
         return self.pages.render_fleet(self, fleet)
 
     @staticmethod
     def _match(path: str) -> tuple[str, str] | None:
         if path == "/":
             return "dashboard", ""
+        parts = path.split("/")
+        if len(parts) == 5 and parts[:2] == ["", "fleet"] and parts[3] == "file" and parts[2] and parts[4]:
+            return "file", f"{parts[2]}/{parts[4]}"
         for prefix, kind in (("/fleet/", "fleet"), ("/web/", "asset")):
             name = path[len(prefix):]
             if path.startswith(prefix) and name and "/" not in name:

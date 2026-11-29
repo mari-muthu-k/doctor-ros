@@ -12,10 +12,10 @@ DEFAULT_PORT = 8765
 HOST = "127.0.0.1"
 
 
-def _default_pages() -> Any:
-    from doctor_ros.dashboard.pages import Pages  # created with the page renderers
+def _default_pages(live_status_gateway: Any = None, runner: Any = None) -> Any:
+    from doctor_ros.dashboard.pages import Pages
 
-    return Pages()
+    return Pages(live_status=live_status_gateway, runner=runner)
 
 
 def _default_server_factory(port: int, app: Any) -> Any:
@@ -41,10 +41,12 @@ def run_dashboard(
     stdout: Any = None,
     stderr: Any = None,
     pages_factory: Callable[[], Any] | None = None,
+    live_status_gateway: Any = None,
 ) -> int:
     """Serve the dashboard until Ctrl+C; return a process exit code.
 
-    ``runner`` is reserved for the live-status gateway wired in a later step.
+    ``runner`` is the process runner for read-only git calls; ``live_status_gateway``
+    and ``browser_opener`` let tests replace Docker and the browser.
     """
 
     stdout = stdout or sys.stdout
@@ -63,7 +65,8 @@ def run_dashboard(
     from doctor_ros.dashboard.router import DashboardApp
     from doctor_ros.dashboard.scanner import FleetScanner
 
-    app = DashboardApp(start_folder, port, FleetScanner(start_folder), (pages_factory or _default_pages)())
+    pages = pages_factory() if pages_factory else _default_pages(live_status_gateway, runner)
+    app = DashboardApp(start_folder, port, FleetScanner(start_folder), pages)
     try:
         server = (server_factory or _default_server_factory)(port, app)
     except OSError:
