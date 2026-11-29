@@ -66,7 +66,7 @@ To try unreleased code, point your own workspace MCP settings (not this reposito
 
 For the CLI, run it from the checkout with `uv run doctor-ros analyze <fleet folder>` (and `migrate`, `build`, `verify`, `fleet-config`, `deploy` the same way).
 
-The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.1.1` and is not changed by this. Installing the Power still starts the released server.
+The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.2.0` and is not changed by this. Installing the Power still starts the released server.
 
 ## Fleets in a subfolder
 
