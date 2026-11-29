@@ -1,0 +1,312 @@
+{
+  "pbtResults": {
+    "2.2 Collect packages, conditions, changes and TODO markers": {
+      "status": "passed",
+      "lastRunTimestamp": 1795941373210
+    },
+    "2.3 Parse the build log": {
+      "status": "passed",
+      "lastRunTimestamp": 1795941617684
+    },
+    "2.4 Collect robot verdicts and assemble `collect_chart`": {
+      "status": "passed",
+      "lastRunTimestamp": 1795941795689
+    },
+    "3.1 Implement the style and the renderer": {
+      "status": "passed",
+      "lastRunTimestamp": 1795941949700
+    }
+  },
+  "executionHistory": {
+    "1.1 Create the chart model and extract the shared artifact reader": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940792870
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940799846
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940898898
+      }
+    ],
+    "1.2 Add the packaged logo and its reader, with packaging pin": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940792991
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940901920
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941002014
+      }
+    ],
+    "2.1 Collect the header and Overall condition": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793064
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941005180
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941098266
+      }
+    ],
+    "2.2 Collect packages, conditions, changes and TODO markers": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793132
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941101406
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941388568
+      }
+    ],
+    "2.3 Parse the build log": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793178
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941391880
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941629595
+      }
+    ],
+    "2.4 Collect robot verdicts and assemble `collect_chart`": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793227
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941633166
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941808021
+      }
+    ],
+    "3.1 Implement the style and the renderer": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793275
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941811376
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941961558
+      }
+    ],
+    "3.2 Implement `ChartRefresher`": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793325
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941964730
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942120020
+      }
+    ],
+    "4.1 Add the artifact policy and the StageCommitter hook with failure isolation": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793394
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942123316
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942433740
+      }
+    ],
+    "4.2 Wire the refresher into the service bundle": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793441
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942436868
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942912650
+      }
+    ],
+    "4.3 Document the chart without a version bump": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793489
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942916211
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795943070609
+      }
+    ],
+    "5.1 Write property tests for escaping, determinism and ordering": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793557
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795943074216
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795943753045
+      }
+    ],
+    "5.2 Write the end-to-end test on a `my_hospital_fleet`-shaped fixture": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793607
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795943756724
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795944805559
+      }
+    ],
+    "5.3 Write the packaging tests for the logo": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793650
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795944808995
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795945030403
+      }
+    ],
+    "6. Final checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795940793695
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795945034027
+      },
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795945380814
+      }
+    ],
+    "1. Foundation: model, shared reader and logo": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941002062
+      }
+    ],
+    "2. Collectors": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795941808109
+      }
+    ],
+    "3. Rendering and refresh": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795942120105
+      }
+    ],
+    "4. Integration": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795943070701
+      }
+    ],
+    "5. Property and end-to-end verification": [
+      {
+        "executionId": "85d5ee13-0c25-494d-8546-4aaf6541fbad",
+        "chatSessionId": "sess_88404f52-91b2-4af8-9eb4-970a2fae6154",
+        "timestamp": 1795945030483
+      }
+    ]
+  }
+}
