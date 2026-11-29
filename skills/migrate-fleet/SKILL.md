@@ -73,6 +73,9 @@ The Kiro docs do not say whether hooks inside a Power load on their own. If the 
 
 ## Troubleshooting
 
+### `subfolder_confirmation_required`
+The fleet folder is a subfolder of a larger Git repository, and nothing has been changed yet. Tell the user the Git top level, the fleet prefix and the migration branch from the result, and ask once whether that folder is the fleet root. If they agree, call the same tool again with `confirm_subfolder: true`. Do not ask again on later stages. If a leftover `.git` folder from version 0.1.0 sits in the fleet folder, tell the user they can delete it. Doctor ROS never deletes it.
+
 ### `dirty_working_tree`
 Commit or stash the user's own changes first. Doctor ROS never discards work.
 

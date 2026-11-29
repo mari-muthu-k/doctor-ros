@@ -29,6 +29,9 @@ from doctor_ros.domain.fleet_profile import FleetConfigRequest
 from doctor_ros.domain.verification import VerifyRequest
 from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.ports.git import GitRepositoryAdapter
+from doctor_ros.ports.git_layout import RepositoryNotFound
+from doctor_ros.ports.state_store import LEGACY_STATE_PATH, state_store_for
+from doctor_ros.services.repository import missing_repository_diagnostic, resolve_repository
 from doctor_ros.serialization import deploy_summary, fleet_config_summary, to_json, verification_summary
 from doctor_ros.services.build import DEFAULT_JAZZY_IMAGE
 from doctor_ros.services.staging import StageContextError, StageContextLoader
@@ -93,6 +96,11 @@ def _add_common_options(parser: argparse.ArgumentParser, *, suppress_defaults: b
         "--json", "--machine-readable", dest="json_output", action="store_true",
         default=argparse.SUPPRESS if suppress_defaults else False,
         help="write the result as JSON",
+    )
+    parser.add_argument(
+        "-y", "--yes", dest="yes", action="store_true",
+        default=argparse.SUPPRESS if suppress_defaults else False,
+        help="confirm that a fleet folder inside a larger Git repository is the fleet root",
     )
 
 
@@ -173,13 +181,11 @@ def _repository_root(value: str) -> Path:
             code="missing_repository",
             path=str(root),
         )
-    git_marker = root / ".git"
-    if not git_marker.exists():
-        raise CliError(
-            f"repository root is not a Git repository: {root}",
-            code="missing_repository",
-            path=str(root),
-        )
+    try:
+        resolve_repository(root)
+    except RepositoryNotFound:
+        diagnostic = missing_repository_diagnostic(root)
+        raise CliError(diagnostic.message, code=diagnostic.code, path=str(root)) from None
     return root
 
 
@@ -236,7 +242,8 @@ def _service(container: Any, name: str) -> Any:
 
 
 def _load_context(root: Path, state: Path | None) -> StageContext:
-    loader = StageContextLoader(FileSystemAdapter(root))
+    filesystem = FileSystemAdapter(root)
+    loader = StageContextLoader(filesystem, state_store_for(GitRepositoryAdapter(root), filesystem))
     if state is None:
         return loader.load(root)
     try:
@@ -285,7 +292,7 @@ def _to_jsonable(value: Any) -> Any:
 def _service_payload(command: str, result: Any) -> tuple[dict[str, Any], int, tuple[str, ...]]:
     result_data = _result_data(result)
     outcome = result_data.get("outcome", "failure")
-    if outcome not in ("success", "failure", "incomplete"):
+    if outcome not in ("success", "failure", "incomplete", "subfolder_confirmation_required"):
         outcome = "failure"
     diagnostics = _to_jsonable(result_data.get("diagnostics", []))
     payload = {"command": command, **result_data, "outcome": outcome, "completed": outcome == "success"}
@@ -310,8 +317,13 @@ def dispatch(
     services: Any | None = None,
     *,
     service_factory: Callable[[Path], Any] | None = None,
+    confirm_prompt: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> CLIResult:
-    """Dispatch one parsed command directly to one shared service."""
+    """Dispatch one parsed command directly to one shared service.
+
+    ``confirm_prompt`` is only supplied for an interactive terminal; it receives the
+    confirmation payload and returns whether the user accepted the subfolder.
+    """
 
     command = getattr(arguments, "command", None)
     if command not in COMMANDS:
@@ -321,16 +333,29 @@ def dispatch(
     try:
         _validate_branch(getattr(arguments, "branch", None))
         repository_value = getattr(arguments, "repository", ".")
-        root = _repository_root(repository_value) if services is None else Path(repository_value).expanduser().resolve()
         target = getattr(arguments, "target", "site") if command == "deploy" else None
+        # Injected service graphs bring their own Git port, and the aws target is
+        # rejected before any Git access, so neither needs a resolvable repository.
+        if services is None and service_factory is None and target != "aws":
+            root = _repository_root(repository_value)
+        else:
+            root = Path(repository_value).expanduser().resolve()
         state = None if target == "aws" else _state_path(root, getattr(arguments, "state", None))
         if services is None:
             services = (service_factory or create_services)(root)
 
         if command == "analyze":
-            result = _service(services, "analysis").analyze(
-                AnalysisRequest(root, getattr(arguments, "branch", None), getattr(arguments, "robot_id", None))
-            )
+            analysis = _service(services, "analysis")
+            confirmed = bool(getattr(arguments, "yes", False))
+            branch = getattr(arguments, "branch", None)
+            robot_id = getattr(arguments, "robot_id", None)
+            result = analysis.analyze(AnalysisRequest(root, branch, robot_id, confirm_subfolder=confirmed))
+            if (
+                getattr(result, "outcome", None) == "subfolder_confirmation_required"
+                and confirm_prompt is not None
+                and confirm_prompt(getattr(result, "data", {}))
+            ):
+                result = analysis.analyze(AnalysisRequest(root, branch, robot_id, confirm_subfolder=True))
         elif command == "migrate":
             context = _load_context(root, state)
             branch = getattr(arguments, "branch", None)
@@ -420,7 +445,7 @@ def dispatch(
     except StageContextError as exc:
         message = str(exc)
         code = "missing_state" if "missing" in message.lower() else "invalid_stage_context"
-        diagnostic = _diagnostic(code, message, command=command, path=".git/doctor-ros/state.yaml")
+        diagnostic = _diagnostic(code, message, command=command, path=_state_display_path(arguments))
         return _error_result(command, diagnostic)
     except FileNotFoundError as exc:
         diagnostic = _diagnostic("missing_repository", str(exc), command=command)
@@ -431,6 +456,44 @@ def dispatch(
     except Exception as exc:
         diagnostic = _diagnostic("unexpected_error", f"{command} operation failed.", command=command, cause=str(exc))
         return _error_result(command, diagnostic)
+
+
+def _state_display_path(arguments: argparse.Namespace) -> str:
+    try:
+        root = Path(getattr(arguments, "repository", ".")).expanduser().resolve()
+        filesystem = FileSystemAdapter(root)
+        return state_store_for(GitRepositoryAdapter(root), filesystem).display_path
+    except Exception:
+        return LEGACY_STATE_PATH
+
+
+def _stdin_is_tty() -> bool:
+    try:
+        return bool(sys.stdin.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def _prompt_for_subfolder(data: Mapping[str, Any]) -> bool:
+    """Ask the user to confirm a fleet folder inside a larger Git repository."""
+    lines = [
+        "The fleet folder is a subfolder of a Git repository.",
+        f"  Git top level: {data.get('git_top_level')}",
+        f"  Fleet prefix: {data.get('fleet_prefix')}",
+        f"  Proposed migration branch: {data.get('proposed_migration_branch')}",
+    ]
+    if data.get("leftover_git_dir"):
+        lines.append(
+            f"  Leftover folder: {data['leftover_git_dir']} (you can delete it, Doctor ROS will not)"
+        )
+    sys.stderr.write("\n".join(lines) + "\n")
+    sys.stderr.write("Use this folder as the fleet root? [y/N] ")
+    sys.stderr.flush()
+    try:
+        answer = input()
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 def _write_result(result: CLIResult, *, output: str, json_output: bool) -> None:
@@ -494,7 +557,14 @@ def main(
         # argparse has already emitted the parse diagnostic (or help text).
         return int(exc.code) if isinstance(exc.code, int) else 2
 
-    result = dispatch(arguments, services=services, service_factory=service_factory)
+    machine = bool(getattr(arguments, "json_output", False)) or getattr(arguments, "output", "text") == "json"
+    interactive = not machine and _stdin_is_tty()
+    result = dispatch(
+        arguments,
+        services=services,
+        service_factory=service_factory,
+        confirm_prompt=_prompt_for_subfolder if interactive else None,
+    )
     _write_result(
         result,
         output=getattr(arguments, "output", "text"),

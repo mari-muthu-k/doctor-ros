@@ -246,6 +246,126 @@ def test_real_git_snapshot_branch_setup_and_source_protection(tmp_path):
     assert adapter.is_clean()
 
 
+# --- Defect A: fleet in a subfolder (spec 9-example-fleet-run-fixes, task 1) ---------
+# Expected to FAIL on unfixed code. Validates: Requirements 2.1, 2.3, 2.4, 2.5, 2.6, 2.8
+
+
+def _subfolder_repo(tmp_path: Path, *fleets: str) -> Path:
+    root = _real_repo(tmp_path)
+    for name in fleets or ("fleet",):
+        (root / name).mkdir()
+        (root / name / "source.py").write_text("print('x')\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "fleets")
+    return root
+
+
+def test_subfolder_snapshot_uses_fleet_relative_paths_and_ignores_outside_files(tmp_path):
+    root = _subfolder_repo(tmp_path)
+    (root / "fleet" / "new.txt").write_text("new\n")
+    (root / "outside.txt").write_text("outside\n")
+    snapshot = GitRepositoryAdapter(root / "fleet").snapshot()
+    assert snapshot.untracked_paths == ("new.txt",)
+    assert snapshot.dirty_paths == ("new.txt",)
+
+
+def test_subfolder_stage_and_commit_include_only_fleet_paths(tmp_path):
+    root = _subfolder_repo(tmp_path)
+    fleet = root / "fleet"
+    adapter = GitRepositoryAdapter(fleet)
+    (fleet / "new.txt").write_text("new\n")
+    (root / "outside.txt").write_text("outside\n")
+    _git(root, "add", "outside.txt")  # staged by the user, must not be committed
+
+    adapter.stage(tuple(adapter.snapshot().dirty_paths))
+    adapter.commit("fleet only")
+
+    changed = _git(root, "show", "--name-only", "--pretty=format:", "HEAD").splitlines()
+    assert changed == ["fleet/new.txt"]
+    assert _git(root, "diff", "--cached", "--name-only") == "outside.txt"
+
+
+def test_subfolder_setup_without_confirmation_changes_nothing(tmp_path):
+    root = _subfolder_repo(tmp_path)
+    fleet = root / "fleet"
+    branches = _git(root, "branch", "--list")
+    head = _git(root, "rev-parse", "HEAD")
+
+    result = SetupService(GitRepositoryAdapter(fleet)).prepare(SetupRequest(fleet))
+
+    assert result.outcome == "subfolder_confirmation_required"
+    assert not result.committed
+    assert result.data["fleet_prefix"] == "fleet"
+    assert _git(root, "branch", "--list") == branches
+    assert _git(root, "rev-parse", "HEAD") == head
+    assert not (fleet / ".git").exists()
+
+
+def test_subfolder_setup_confirmed_stores_state_under_real_git_dir(tmp_path):
+    root = _subfolder_repo(tmp_path)
+    fleet = root / "fleet"
+    (root / "outside.txt").write_text("outside\n")
+
+    result = SetupService(GitRepositoryAdapter(fleet)).prepare(SetupRequest(fleet, confirm_subfolder=True))
+
+    assert result.succeeded, result
+    assert not (fleet / ".git").exists()
+    states = sorted((root / ".git" / "doctor-ros" / "fleets").glob("*/state.yaml"))
+    assert len(states) == 1
+    assert "fleet_prefix: fleet" in states[0].read_text()
+    changed = _git(root, "diff", "--name-only", "main..ros2-jazzy").splitlines()
+    assert changed and all(name.startswith("fleet/") for name in changed)
+    assert "?? outside.txt" in _git(root, "status", "--porcelain")
+
+
+def test_subfolder_setup_conflicts_when_branch_belongs_to_another_fleet(tmp_path):
+    root = _subfolder_repo(tmp_path, "fleet_a", "fleet_b")
+    first = SetupService(GitRepositoryAdapter(root / "fleet_a")).prepare(
+        SetupRequest(root / "fleet_a", confirm_subfolder=True)
+    )
+    assert first.succeeded, first
+    _git(root, "checkout", "-q", "main")
+
+    second = SetupService(GitRepositoryAdapter(root / "fleet_b")).prepare(
+        SetupRequest(root / "fleet_b", confirm_subfolder=True)
+    )
+
+    assert not second.succeeded
+    assert second.diagnostics[0].code == "migration_branch_selection_required"
+    assert second.data["owner_fleet_prefix"] == "fleet_a"
+
+
+def test_subfolder_setup_refuses_when_active_branch_is_another_fleets_migration(tmp_path):
+    root = _subfolder_repo(tmp_path, "fleet_a", "fleet_b")
+    first = SetupService(GitRepositoryAdapter(root / "fleet_a")).prepare(
+        SetupRequest(root / "fleet_a", confirm_subfolder=True)
+    )
+    assert first.succeeded, first
+    head = _git(root, "rev-parse", "HEAD")
+
+    second = SetupService(GitRepositoryAdapter(root / "fleet_b")).prepare(
+        SetupRequest(root / "fleet_b", branch="ros2-jazzy-b", confirm_subfolder=True)
+    )
+
+    assert not second.succeeded
+    assert second.diagnostics[0].code == "migration_branch_selection_required"
+    assert _git(root, "rev-parse", "HEAD") == head
+    assert _git(root, "branch", "--show-current") == "ros2-jazzy"
+
+
+def test_subfolder_checkout_restore_keeps_changes_outside_fleet(tmp_path):
+    root = _subfolder_repo(tmp_path)
+    adapter = GitRepositoryAdapter(root / "fleet")
+    snapshot = adapter.snapshot()
+    (root / "README.md").write_text("edited outside the fleet\n")
+    (root / "fleet" / "source.py").write_text("print('changed')\n")
+
+    adapter.restore(snapshot)
+
+    assert (root / "README.md").read_text() == "edited outside the fleet\n"
+    assert (root / "fleet" / "source.py").read_text() == "print('x')\n"
+
+
 def test_real_git_snapshot_reports_staged_unstaged_and_untracked_paths(tmp_path):
     root = _real_repo(tmp_path)
     (root / "README.md").write_text("staged\n")

@@ -28,7 +28,8 @@ from doctor_ros.ports.containers import (
     PodmanRuntime,
 )
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
-from doctor_ros.ports.git import GitRepository
+from doctor_ros.ports.git import GitRepository, layout_of
+from doctor_ros.ports.git_layout import RepositoryNotFound
 from doctor_ros.ports.process import ProcessResult, ProcessRunner
 from doctor_ros.resources import bundled_resource
 from doctor_ros.domain.paths import normalize_repository_relative_path
@@ -203,9 +204,24 @@ class BuildService:
     def _verify_output_policy(self, configuration: BuildConfiguration, mount: Path) -> None:
         if configuration.output_mode == "external_volume":
             return
-        ignore_files = [mount / ".gitignore"]
-        if mount != self.git.root.resolve():
-            ignore_files.append(self.git.root.resolve() / ".gitignore")
+        # Ignore files in every directory from the mount up to the Git top level.
+        try:
+            top_level = layout_of(self.git).top_level.resolve()
+        except RepositoryNotFound:
+            top_level = self.git.root.resolve()
+        directories = [mount]
+        for parent in mount.parents:
+            directories.append(parent)
+            if parent == top_level:
+                break
+        else:
+            directories = [mount]
+        directories.append(self.git.root.resolve())
+        ignore_files: list[Path] = []
+        for directory in directories:
+            candidate = directory / ".gitignore"
+            if candidate not in ignore_files:
+                ignore_files.append(candidate)
         patterns: list[str] = []
         for path in ignore_files:
             if path.is_file():

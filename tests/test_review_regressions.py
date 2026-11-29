@@ -194,13 +194,62 @@ def test_m2_git_adapter_never_parses_branch_as_option(tmp_path):
     head = adapter.head_commit()
     with pytest.raises(GitOperationError):
         adapter.create_branch("-f", head)
-    with pytest.raises(GitOperationError):
+    from doctor_ros.domain.branches import InvalidBranchName
+
+    with pytest.raises(InvalidBranchName):
         adapter.checkout("-f")
     assert adapter.local_branches() == frozenset({"main"})
 
     adapter.create_branch("feature/ros2", head)
     adapter.checkout("feature/ros2")
     assert adapter.active_branch() == "feature/ros2"
+
+
+# --- E (spec 9-example-fleet-run-fixes): git 2.34 rejects --end-of-options on checkout ---
+# Expected to FAIL on unfixed code. **Validates: Requirements 2.18**
+
+
+class _Git234Runner:
+    """Delegates to real git but fails ``checkout --end-of-options`` like git 2.34."""
+
+    def __init__(self):
+        from doctor_ros.ports.process import ProcessResult, ProcessRunner
+
+        self._real = ProcessRunner()
+        self._result = ProcessResult
+        self.checkouts: list[tuple[str, ...]] = []
+
+    def run(self, argv, **kwargs):
+        values = tuple(argv)
+        if values[:2] == ("git", "checkout"):
+            self.checkouts.append(values[1:])
+            if "--end-of-options" in values:
+                return self._result(
+                    "git", values[1:], exit_code=128,
+                    stderr="fatal: only one reference expected, 2 given.\n",
+                )
+        return self._real.run(argv, **kwargs)
+
+
+def test_e_checkout_does_not_use_end_of_options(tmp_path):
+    root = _real_repo(tmp_path)
+    runner = _Git234Runner()
+    adapter = GitRepositoryAdapter(root, runner)
+    adapter.create_branch("ros2-jazzy", adapter.head_commit())
+
+    adapter.checkout("ros2-jazzy")
+
+    assert runner.checkouts == [("checkout", "--quiet", "ros2-jazzy", "--")]
+    assert adapter.active_branch() == "ros2-jazzy"
+
+
+def test_e_setup_succeeds_on_git_234_checkout(tmp_path):
+    root = _real_repo(tmp_path)
+
+    result = SetupService(GitRepositoryAdapter(root, _Git234Runner())).prepare(SetupRequest(root))
+
+    assert result.outcome == "success", result
+    assert _git(root, "branch", "--show-current") == "ros2-jazzy"
 
 
 # --- M3: an explicit state file must match the authoritative state ----------

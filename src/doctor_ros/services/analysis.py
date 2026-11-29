@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -24,6 +25,10 @@ from doctor_ros.domain.models import (
 )
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
+from doctor_ros.ports.state_store import LEGACY_STATE_PATH, StateStore, state_store_for
+from .compose_robots import ComposeLaunch, ComposeRobotReader
+from .map_images import MapImageError, read_pgm_header
+from .rospy_calls import ROSPY_SIGNATURES, bind_call, literal_scalar, literal_string, name_parameter, qos_keys
 from .setup import SetupService
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
@@ -130,6 +135,19 @@ class SafeYamlParser:
         return yaml.safe_load(source)
 
 
+_COMPOSE_NAME = re.compile(r"(?:docker-)?compose(?:\.[^.]+)*\.ya?ml")
+
+
+@dataclass
+class _LaunchInfo:
+    """What a launch file says about robots: group namespace arguments and node scripts."""
+
+    path: str
+    namespace_args: dict[str, bool] = field(default_factory=dict)  # argument -> has a default
+    scripts: set[str] = field(default_factory=set)
+    defaults: dict[str, str] = field(default_factory=dict)  # argument -> default text (may hold $(arg x))
+
+
 @dataclass
 class _AnalysisState:
     inventory: list[dict[str, Any]]
@@ -147,6 +165,12 @@ class _AnalysisState:
     robot_namespaces: dict[str, str] = field(default_factory=dict)
     robot_frames: dict[str, set[str]] = field(default_factory=dict)
     robot_capabilities: dict[str, dict[str, set[str]]] = field(default_factory=dict)
+    compose_launches: list[tuple[str, ComposeLaunch]] = field(default_factory=list)
+    launch_infos: dict[str, _LaunchInfo] = field(default_factory=dict)
+    pending_namespaces: list[tuple[str, str, str]] = field(default_factory=list)  # path, argument, text
+    robot_sources: dict[str, tuple[SourceLocation, ...]] = field(default_factory=dict)
+    # (including launch name, included launch name, <arg> values set on the include)
+    include_edges: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.fleet_endpoints is None:
@@ -183,20 +207,37 @@ class AnalysisService:
     def _diagnostic(code: str, message: str, **kwargs: Any) -> Diagnostic:
         return Diagnostic(code=code, message=message, stage="analyze", **kwargs)
 
-    def _context(self, request: AnalysisRequest) -> tuple[StageContext | None, tuple[Diagnostic, ...], bool]:
+    def _state_store(self) -> StateStore:
+        store = getattr(self.setup_service, "state_store", None)
+        return store if store is not None else state_store_for(self.git, self.filesystem)
+
+    def _context(self, request: AnalysisRequest) -> tuple[StageContext | None, tuple[Diagnostic, ...], bool, Any]:
+        """Return (context, diagnostics, available, confirmation_data)."""
         try:
             state = self.setup_service.load_state()
         except Exception as exc:
-            return None, (self._diagnostic("invalid_state_file", "the authoritative migration state is invalid.", path=".git/doctor-ros/state.yaml", cause=str(exc)),), False
+            return None, (self._diagnostic("invalid_state_file", "the authoritative migration state is invalid.", path=self._state_display_path(), cause=str(exc)),), False, None
         if state is None:
-            setup = self.setup_service.prepare(SetupRequest(request.repository_root, request.branch or "ros2-jazzy"))
+            setup = self.setup_service.prepare(
+                SetupRequest(
+                    request.repository_root,
+                    request.branch or "ros2-jazzy",
+                    confirm_subfolder=request.confirm_subfolder,
+                )
+            )
             if not setup.succeeded or setup.context is None:
-                return None, setup.diagnostics, False
-            return setup.context, (), True
+                return None, setup.diagnostics, False, setup
+            return setup.context, (), True, None
         try:
-            return StageContextLoader(self.filesystem).load(request.repository_root), (), True
+            return StageContextLoader(self.filesystem, self._state_store()).load(request.repository_root), (), True, None
         except StageContextError as exc:
-            return None, (self._diagnostic("invalid_stage_context", str(exc), path=".git/doctor-ros/state.yaml"),), False
+            return None, (self._diagnostic("invalid_stage_context", str(exc), path=self._state_display_path()),), False, None
+
+    def _state_display_path(self) -> str:
+        try:
+            return self._state_store().display_path
+        except Exception:
+            return LEGACY_STATE_PATH
 
     @staticmethod
     def _category(relative: str) -> str | None:
@@ -206,6 +247,8 @@ class AnalysisService:
         parts = {part.lower() for part in path.parts}
         if suffix in _LAUNCH_SUFFIXES or name.endswith(".launch.xml"):
             return "launch"
+        if _COMPOSE_NAME.fullmatch(name):
+            return "compose"
         if "maps" in parts and suffix in _MAP_SUFFIXES | _YAML_SUFFIXES:
             return "map"
         if "missions" in parts and suffix in _YAML_SUFFIXES | {".json"}:
@@ -227,8 +270,10 @@ class AnalysisService:
         state.unresolved.append({"source_location": location, "field": field, "reason": reason})
         state.diagnostics.append(self._diagnostic("unresolved_field", f"could not determine {field}: {reason}", path=path, cause=reason))
 
-    def _inventory(self, state: _AnalysisState, path: str, category: str, *, parser: str | None = None, line: int | None = None) -> None:
+    def _inventory(self, state: _AnalysisState, path: str, category: str, *, parser: str | None = None, line: int | None = None, name: str | None = None) -> None:
         item: dict[str, Any] = {"path": path, "category": category, "source_location": SourceLocation(path, line).to_dict()}
+        if name:
+            item["name"] = name
         if parser:
             item["parser"] = parser
         state.inventory.append(item)
@@ -356,19 +401,19 @@ class AnalysisService:
                 elif function.endswith("SimpleActionClient"):
                     kind = "action"
                 if kind:
-                    name_node = _call_argument(node, 0)
-                    name = _expr_name(name_node)
-                    type_node = _call_argument(node, 1)
-                    message_type = _expr_name(type_node)
+                    call_type = next(t for t in ROSPY_SIGNATURES if function.endswith(t))
+                    bound = bind_call(call_type, node)
+                    name = literal_string(bound.get(name_parameter(call_type)))
+                    type_parameter = ROSPY_SIGNATURES[call_type][0][1]
+                    message_type = _expr_name(bound.get(type_parameter))
                     if not name:
-                        self._record_unresolved(state, path, f"{kind} name", "call has no literal name", getattr(node, "lineno", None))
+                        self._record_unresolved(state, path, f"{kind} name", "name is not a string literal", getattr(node, "lineno", None))
                     else:
                         qos: dict[str, str] = {}
-                        for qos_name in ("queue_size", "latch", "depth", "durability"):
-                            value = _call_argument(node, 2, qos_name) if qos_name == "queue_size" else _call_argument(node, 2, qos_name)
+                        for qos_name in qos_keys(call_type):
+                            value = bound.get(qos_name)
                             if value is not None:
-                                literal = getattr(value, "value", None)
-                                qos[qos_name] = _scalar(literal if literal is not None else _expr_name(value) or "unresolved")
+                                qos[qos_name] = literal_scalar(value)
                         robot_id = state.robot_id or "robot_1"
                         endpoint = InterfaceEndpoint(kind, name, message_type, qos, robot_id, "robot", SourceLocation(path, node.lineno, node.col_offset + 1))
                         state.endpoints.append(endpoint)
@@ -405,23 +450,48 @@ class AnalysisService:
     def _analyze_launch(self, state: _AnalysisState, path: str, source: str) -> None:
         root = self.xml_parser.parse(source, path=path)
         launch_args: dict[str, str] = {}
+        info = _LaunchInfo(path)
+        state.launch_infos.setdefault(Path(path).name, info)
+        include_children: set[int] = set()
         for element in root.iter():
+            if element.tag == "include" and element.attrib.get("file"):
+                edge_args: dict[str, str] = {}
+                for child in element:
+                    if child.tag == "arg" and child.attrib.get("name") and child.attrib.get("value") is not None:
+                        edge_args[child.attrib["name"]] = child.attrib["value"]
+                    include_children.add(id(child))
+                included = element.attrib["file"].replace("\\", "/").rsplit("/", 1)[-1]
+                state.include_edges.append((Path(path).name, included, edge_args))
+        for element in root.iter():
+            if element.tag == "node" and element.attrib.get("type"):
+                info.scripts.add(element.attrib["type"])
             if element.tag == "arg":
-                self._inventory(state, path, "launch_argument", line=None)
+                self._inventory(state, path, "launch_argument", line=None, name=element.attrib.get("name"))
                 name = element.attrib.get("name")
                 value = element.attrib.get("default", element.attrib.get("value"))
                 if name and value is not None:
                     launch_args[name] = value
+                if name and "default" in element.attrib and id(element) not in include_children:
+                    info.defaults[name] = element.attrib["default"]
             elif element.tag in {"param", "rosparam"}:
-                self._inventory(state, path, "parameter", line=None)
+                self._inventory(state, path, "parameter", line=None, name=element.attrib.get("name"))
             elif element.tag == "remap":
-                self._inventory(state, path, "remap", line=None)
+                remap_name = element.attrib.get("from")
+                if remap_name and element.attrib.get("to"):
+                    remap_name = f"{remap_name} -> {element.attrib['to']}"
+                self._inventory(state, path, "remap", line=None, name=remap_name)
             elif element.tag == "group" and element.attrib.get("ns"):
                 namespace = element.attrib["ns"]
                 match = re.fullmatch(r"\$\(arg\s+([^ )]+)\)", namespace)
                 if match:
+                    info.namespace_args[match.group(1)] = match.group(1) in launch_args
                     namespace = launch_args.get(match.group(1), namespace)
-                state.namespaces.add(namespace)
+                if "$(" in namespace:
+                    # Never write a raw substitution as a namespace; report it as unresolved.
+                    argument = match.group(1) if match else ""
+                    state.pending_namespaces.append((path, argument, namespace))
+                else:
+                    state.namespaces.add(namespace)
 
     def _read_and_parse(self, state: _AnalysisState, path: str, category: str) -> None:
         # Inventory the detected input before reading it so an unreadable file
@@ -436,7 +506,11 @@ class AnalysisService:
             parser_name = "namespace-aware-xml"
         else:
             parser_name = "safe-yaml" if suffix in _YAML_SUFFIXES else "structured-text"
-        self._inventory(state, path, category, parser=parser_name)
+        is_image = category == "map" and suffix in _MAP_SUFFIXES
+        self._inventory(state, path, category, parser="pgm-header" if is_image else parser_name)
+        if is_image:
+            self._read_map_image(state, path, suffix)
+            return
         try:
             source = self.filesystem.read_text(path)
         except Exception as exc:
@@ -453,6 +527,9 @@ class AnalysisService:
                     self.xml_parser.parse(source, path=path)
             elif category == "launch":
                 self._analyze_launch(state, path, source)
+            elif category == "compose":
+                data = self.yaml_parser.parse(source, path=path)
+                state.compose_launches.extend((path, launch) for launch in ComposeRobotReader().read(data, path))
             elif category in {"parameter", "map", "mission", "fleet_configuration"}:
                 if category == "fleet_configuration":
                     try:
@@ -469,6 +546,53 @@ class AnalysisService:
         except Exception as exc:
             self._record_unresolved(state, path, category, f"parser failed: {exc}")
             state.diagnostics.append(self._diagnostic("parser_failure", "analysis parser failed.", path=path, cause=str(exc)))
+
+    def _read_map_image(self, state: _AnalysisState, path: str, suffix: str) -> None:
+        """Read a map image as bytes and record its header; never abort the analysis."""
+        item = state.inventory[-1]
+        try:
+            data = self.filesystem.read_bytes(path)
+        except Exception as exc:
+            self._record_unresolved(state, path, "map", f"input could not be read: {exc}")
+            state.diagnostics.append(self._diagnostic("unreadable_input", "analysis input could not be read.", path=path, cause=str(exc)))
+            return
+        try:
+            if suffix != ".pgm":
+                raise MapImageError(f"unsupported map image format {suffix}; only PGM headers are read")
+            header = read_pgm_header(data)
+        except MapImageError as exc:
+            self._record_unresolved(state, path, "map image", str(exc))
+            state.diagnostics.append(self._diagnostic("unsupported_map_image", "map image could not be read.", path=path, cause=str(exc)))
+            return
+        item["width"] = header.width
+        item["height"] = header.height
+        item["max_value"] = header.max_value
+
+    def _apply_map_yaml(self, state: _AnalysisState) -> None:
+        """Copy resolution and origin from each map YAML onto the image it references."""
+        images = {str(item["path"]): item for item in state.inventory if item.get("category") == "map" and "width" in item}
+        if not images:
+            return
+        for entry in list(state.inventory):
+            path = str(entry.get("path", ""))
+            if entry.get("category") != "map" or Path(path).suffix.lower() not in _YAML_SUFFIXES:
+                continue
+            try:
+                data = self.yaml_parser.parse(self.filesystem.read_text(path), path=path)
+            except Exception:
+                continue  # already reported while parsing the YAML
+            if not isinstance(data, Mapping) or not isinstance(data.get("image"), str):
+                continue
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(path.replace("\\", "/")), data["image"].replace("\\", "/")))
+            image = images.get(target)
+            if image is None:
+                continue
+            resolution = data.get("resolution")
+            if isinstance(resolution, (int, float)) and not isinstance(resolution, bool):
+                image["resolution"] = float(resolution)
+            origin = data.get("origin")
+            if isinstance(origin, (list, tuple)) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in origin):
+                image["origin"] = [float(v) for v in origin]
 
     def _fleet_config_record(self, state: _AnalysisState, path: str) -> None:
         try:
@@ -499,6 +623,172 @@ class AnalysisService:
         except Exception as exc:
             state.fleet_configuration.append(FleetConfigRecord(path, unresolved_reason=f"format could not be determined: {exc}", source_location=SourceLocation(path)))
             self._record_unresolved(state, path, "fleet configuration format", str(exc))
+
+    def _apply_compose_robots(self, state: _AnalysisState) -> None:
+        """Turn compose services that start one launch file into one robot each.
+
+        Applies only when two or more services start the same launch file; a launch
+        started once keeps the single-robot result.
+        """
+        groups: dict[str, list[tuple[str, ComposeLaunch]]] = {}
+        for compose_path, launch in state.compose_launches:
+            groups.setdefault(Path(launch.launch_file).name, []).append((compose_path, launch))
+        handled: set[str] = set()
+        fallback = state.robot_id or "robot_1"
+        source_fallback = fallback not in state.robot_ids
+        converted: list[InterfaceEndpoint] = []
+        masters: list[str | None] = []
+        for launch_name, members in sorted(groups.items()):
+            info = state.launch_infos.get(launch_name)
+            if len(members) < 2 or info is None or not info.namespace_args:
+                continue
+            for compose_path, launch in members:
+                robot_name = self._compose_robot_name(state, compose_path, launch, info)
+                if robot_name is None:
+                    continue
+                handled.add(launch_name)
+                namespace = "/" + robot_name.strip("/")
+                robot_id = robot_name.strip("/")
+                state.robot_ids.add(robot_id)
+                state.robot_namespaces[robot_id] = namespace
+                state.namespaces.add(namespace)
+                state.robot_frames.setdefault(robot_id, set()).update(state.frames)
+                capabilities = state.robot_capabilities.setdefault(robot_id, {})
+                for key, values in state.capabilities.items():
+                    capabilities.setdefault(key, set()).update(values)
+                others = sorted({
+                    str(item["path"])
+                    for item in state.inventory
+                    if item.get("category") in {"source", "launch", "fleet_configuration"}
+                })
+                state.robot_sources[robot_id] = (SourceLocation(compose_path),) + tuple(
+                    SourceLocation(path) for path in others
+                )
+                masters.append(launch.ros_master_uri)
+                if source_fallback:
+                    for endpoint in state.endpoints:
+                        if self._is_source_endpoint(endpoint, fallback) and Path(endpoint.source_location.path).name in info.scripts:
+                            converted.append(InterfaceEndpoint(
+                                endpoint.kind, endpoint.name, endpoint.message_type, dict(endpoint.qos),
+                                robot_id, "robot", endpoint.source_location,
+                            ))
+        if handled:
+            kept: list[InterfaceEndpoint] = []
+            known = {(item.kind, item.name) for item in state.fleet_endpoints}
+            launched = {script for name in handled for script in state.launch_infos[name].scripts}
+            for endpoint in state.endpoints:
+                if source_fallback and self._is_source_endpoint(endpoint, fallback):
+                    # Not started per robot: report it once at fleet scope, not as a phantom robot.
+                    if Path(endpoint.source_location.path).name not in launched:
+                        if (endpoint.kind, endpoint.name) not in known:
+                            known.add((endpoint.kind, endpoint.name))
+                            state.fleet_endpoints.append(InterfaceEndpoint(
+                                endpoint.kind, endpoint.name, endpoint.message_type, dict(endpoint.qos),
+                                None, "fleet", endpoint.source_location,
+                            ))
+                    continue
+                kept.append(endpoint)
+            state.endpoints[:] = kept + converted
+            if state.topology is None and masters and all(masters):
+                state.topology = "shared_ros_master" if len(set(masters)) == 1 else "multiple_ros_masters"
+        environments = [
+            {Path(launch.launch_file).name: dict(launch.arguments)}
+            for name in sorted(handled)
+            for _, launch in groups[name]
+        ] or [{}]
+        for path, argument, text in state.pending_namespaces:
+            if Path(path).name in handled:
+                continue
+            if argument and self._resolve_include_namespace(state, path, argument, environments, bool(handled)):
+                continue
+            reason = f"launch argument {argument} is not set" if argument else f"{text} cannot be resolved"
+            self._record_unresolved(state, path, "robot namespace", reason)
+        state.pending_namespaces.clear()
+
+    def _resolve_include_namespace(
+        self,
+        state: _AnalysisState,
+        path: str,
+        argument: str,
+        environments: list[dict[str, dict[str, str | None]]],
+        from_compose: bool,
+    ) -> bool:
+        """Resolve a launch argument that an including launch passes through <include>.
+
+        Returns True when every environment (one per compose-started robot, or the
+        defaults alone) gives a value. A launch that nobody includes is not resolved here.
+        """
+        name = Path(path).name
+        if not any(included == name for _, included, _ in state.include_edges):
+            return False
+        values = [self._resolve_argument(state, name, argument, env, frozenset()) for env in environments]
+        if not values or any(not value for value in values):
+            return False
+        if not from_compose:
+            state.namespaces.update(str(value) for value in values)
+        return True
+
+    def _resolve_argument(
+        self,
+        state: _AnalysisState,
+        launch_name: str,
+        argument: str,
+        env: dict[str, dict[str, str | None]],
+        visited: frozenset[tuple[str, str]],
+    ) -> str | None:
+        key = (launch_name, argument)
+        if key in visited:
+            return None  # include cycle
+        visited = visited | {key}
+        if argument in env.get(launch_name, {}):
+            return env[launch_name][argument] or None
+        for including, included, args in state.include_edges:
+            if included == launch_name and argument in args:
+                value = self._evaluate(state, including, args[argument], env, visited)
+                if value:
+                    return value
+        info = state.launch_infos.get(launch_name)
+        if info is not None and argument in info.defaults:
+            return self._evaluate(state, launch_name, info.defaults[argument], env, visited)
+        return None
+
+    def _evaluate(
+        self,
+        state: _AnalysisState,
+        launch_name: str,
+        text: str,
+        env: dict[str, dict[str, str | None]],
+        visited: frozenset[tuple[str, str]],
+    ) -> str | None:
+        match = re.fullmatch(r"\$\(arg\s+([^ )]+)\)", text.strip())
+        if match:
+            return self._resolve_argument(state, launch_name, match.group(1), env, visited)
+        return None if "$(" in text else text
+
+    @staticmethod
+    def _is_source_endpoint(endpoint: InterfaceEndpoint, fallback: str) -> bool:
+        return (
+            endpoint.scope == "robot"
+            and endpoint.robot_id == fallback
+            and Path(endpoint.source_location.path).suffix.lower() in _SOURCE_SUFFIXES
+        )
+
+    def _compose_robot_name(
+        self, state: _AnalysisState, compose_path: str, launch: ComposeLaunch, info: _LaunchInfo
+    ) -> str | None:
+        for argument, has_default in info.namespace_args.items():
+            if argument in launch.arguments:
+                value = launch.arguments[argument]
+                if value:
+                    return value
+                reason = f"launch argument {argument} of service {launch.service} is not set in its environment"
+            elif has_default:
+                continue
+            else:
+                reason = f"launch argument {argument} is not passed to service {launch.service}"
+            self._record_unresolved(state, compose_path, "robot namespace", reason)
+            return None
+        return None
 
     def _build_fleet(self, state: _AnalysisState, request: AnalysisRequest) -> FleetInterface:
         robot_ids = set(state.robot_ids)
@@ -558,7 +848,7 @@ class AnalysisService:
                 frames=tuple(sorted(frames)),
                 capabilities={key: tuple(sorted(values)) for key, values in sorted(capabilities.items())},
                 endpoints=tuple(sorted(by_robot.get(robot_id, {}).values(), key=lambda item: (item.kind, item.name))),
-                source_locations=source_locations,
+                source_locations=state.robot_sources.get(robot_id, source_locations),
             ))
 
         topology = state.topology or "unresolved"
@@ -582,9 +872,16 @@ class AnalysisService:
     @staticmethod
     def _markdown(result: Mapping[str, Any]) -> str:
         fleet = result.get("fleet_interface", {})
-        lines = ["# Doctor ROS Analysis", "", f"Outcome: **{result.get('outcome', 'unknown')}**", "", "## Inventory", "", "| Path | Category |", "| --- | --- |"]
+        lines = ["# Doctor ROS Analysis", "", f"Outcome: **{result.get('outcome', 'unknown')}**", "", "## Inventory", "", "| Path | Category | Count | Items |", "| --- | --- | --- | --- |"]
+        groups: dict[tuple[str, str], list[Any]] = {}
         for item in result.get("inventory", []):
-            lines.append(f"| `{item.get('path', '')}` | `{item.get('category', '')}` |")
+            groups.setdefault((item.get("path", ""), item.get("category", "")), []).append(item.get("name"))
+        for (group_path, group_category), names in groups.items():
+            distinct = sorted({str(name) for name in names if name})
+            shown = [f"`{name.replace('|', chr(92) + '|')}`" for name in distinct[:8]]
+            if len(distinct) > 8:
+                shown.append(f"+{len(distinct) - 8} more")
+            lines.append(f"| `{group_path}` | `{group_category}` | {len(names)} | {', '.join(shown)} |")
         lines.extend(["", "## Fleet Interface", "", f"Topology: `{fleet.get('topology', 'unresolved')}`", ""])
         for robot in fleet.get("robots", []):
             lines.append(f"### Robot `{robot.get('robot_id')}`")
@@ -597,6 +894,8 @@ class AnalysisService:
             for endpoint in fleet["fleet_endpoints"]:
                 lines.append(f"- {endpoint['kind']}: `{endpoint['name']}`")
         lines.extend(["", "## Fleet configuration files", ""])
+        if not fleet.get("fleet_configuration"):
+            lines.append("No fleet configuration files were found.")
         for record in fleet.get("fleet_configuration", []):
             status = record.get("detected_format") or f"unresolved: {record.get('unresolved_reason')}"
             lines.append(f"- `{record['path']}`: {status}")
@@ -608,7 +907,21 @@ class AnalysisService:
     def analyze(self, request: AnalysisRequest) -> AnalysisResult:
         if Path(request.repository_root).resolve() != self.git.root.resolve():
             return AnalysisResult("failure", (self._diagnostic("repository_mismatch", "analysis request does not identify the injected repository root.", configured_value=str(request.repository_root)),))
-        context, context_diagnostics, available = self._context(request)
+        context, context_diagnostics, available, setup_result = self._context(request)
+        if setup_result is not None and not available:
+            # Carries the confirmation payload or the branch owner without touching the tree.
+            outcome = (
+                "subfolder_confirmation_required"
+                if setup_result.outcome == "subfolder_confirmation_required"
+                else "failure"
+            )
+            return AnalysisResult(
+                outcome,
+                context_diagnostics,
+                migration_branch=None,
+                committed=False,
+                data=setup_result.data,
+            )
         if not available or context is None:
             return AnalysisResult("failure", context_diagnostics, migration_branch=None, committed=False)
         state = _AnalysisState([], [], list(context_diagnostics), [], set(), set(), {})
@@ -669,6 +982,8 @@ class AnalysisService:
                         self._fleet_config_record(state, relative)
             else:
                 self._read_and_parse(state, relative, category)
+        self._apply_compose_robots(state)
+        self._apply_map_yaml(state)
         fleet = self._build_fleet(state, request)
         outcome = "incomplete" if state.unresolved else "success"
         payload: dict[str, Any] = {

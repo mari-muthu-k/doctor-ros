@@ -111,3 +111,114 @@ def test_partial_analysis_preserves_successes_and_records_unresolved_input(tmp_p
     payload = json.loads((root / "migration" / "analysis.json").read_text(encoding="utf-8"))
     assert payload["outcome"] == "incomplete"
     assert GitRepositoryAdapter(root).is_clean()
+
+
+# --- Bug condition exploration: defects B and F (spec 9-example-fleet-run-fixes, task 2) ---
+# These tests are expected to FAIL on unfixed code.
+
+import re  # noqa: E402
+
+
+def _repo_with_files(tmp_path: Path, files: dict[str, str]) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "doctor@example.test")
+    _git(root, "config", "user.name", "Doctor ROS")
+    for relative, content in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "fixture")
+    _git(root, "branch", "-M", "main")
+    return root
+
+
+def _run_analysis(root: Path):
+    return AnalysisService(GitRepositoryAdapter(root)).analyze(AnalysisRequest(root))
+
+
+def _artifact_texts(root: Path) -> dict[str, str]:
+    names = ("analysis.json", "analysis.md", "fleet/fleet-interface.yaml")
+    return {name: (root / "migration" / name).read_text(encoding="utf-8") for name in names}
+
+
+_B_SOURCE = (
+    "import rospy\n"
+    "from std_msgs.msg import String\n"
+    "\n"
+    "class Monitor:\n"
+    "    def __init__(self, robot, depth):\n"
+    "        topic = '/status/' + robot\n"
+    "        rospy.Subscriber(topic, String, self.cb, (self.status, robot))\n"
+    "        rospy.Subscriber('/literal', String, self.cb, (self.status, robot))\n"
+    "        rospy.Publisher('/pub', String, queue_size=depth)\n"
+    "        rospy.Publisher('/ok', String, latch=True, queue_size=10)\n"
+)
+
+
+def test_b_variable_topic_name_is_unresolved_and_creates_no_endpoint(tmp_path: Path):
+    root = _repo_with_files(tmp_path, {"fleet_monitor.py": _B_SOURCE})
+    result = _run_analysis(root)
+    names = {endpoint.name for robot in result.fleet_interface.robots for endpoint in robot.endpoints}
+    assert "topic" not in names, names
+    assert {"/literal", "/pub", "/ok"} <= names
+    assert any(
+        item["code"] == "unresolved_field" and "topic name" in item["message"]
+        for item in (d.to_dict() for d in result.diagnostics)
+    ), [d.to_dict() for d in result.diagnostics]
+
+
+def test_b_fourth_positional_subscriber_argument_is_not_qos(tmp_path: Path):
+    root = _repo_with_files(tmp_path, {"fleet_monitor.py": _B_SOURCE})
+    result = _run_analysis(root)
+    endpoints = {e.name: e for robot in result.fleet_interface.robots for e in robot.endpoints}
+    assert endpoints["/literal"].qos == {}, endpoints["/literal"].qos
+    assert endpoints["/ok"].qos == {"latch": "true", "queue_size": "10"}
+    assert endpoints["/pub"].qos.get("queue_size") == "unresolved"
+
+
+def test_b_no_python_object_repr_in_any_artifact(tmp_path: Path):
+    root = _repo_with_files(tmp_path, {"fleet_monitor.py": _B_SOURCE})
+    _run_analysis(root)
+    for name, text in _artifact_texts(root).items():
+        assert "<ast." not in text, name
+        assert " object at 0x" not in text, name
+
+
+def _table_rows(markdown: str) -> list[str]:
+    section = markdown.split("## Inventory", 1)[1].split("## Fleet Interface", 1)[0]
+    return [line for line in section.splitlines() if line.startswith("|") and not line.startswith("| ---")][1:]
+
+
+_F_LAUNCH = (
+    "<launch>\n"
+    '  <arg name="alpha" default="1"/>\n'
+    '  <arg name="beta" default="2"/>\n'
+    '  <param name="p_one" value="1"/>\n'
+    '  <param name="p_two" value="2"/>\n'
+    '  <param name="p_three" value="3"/>\n'
+    '  <remap from="a" to="b"/>\n'
+    '  <remap from="c" to="d"/>\n'
+    "</launch>\n"
+)
+
+
+def test_f_inventory_rows_in_analysis_md_are_distinguishable(tmp_path: Path):
+    root = _repo_with_files(tmp_path, {"launch/robot.launch": _F_LAUNCH})
+    _run_analysis(root)
+    markdown = (root / "migration" / "analysis.md").read_text(encoding="utf-8")
+    rows = _table_rows(markdown)
+    assert rows
+    assert len(rows) == len(set(rows)), rows
+    for name in ("p_one", "p_two", "p_three", "alpha", "beta"):
+        assert name in markdown
+
+
+def test_f_empty_fleet_configuration_section_says_none_found(tmp_path: Path):
+    root = _repo_with_files(tmp_path, {"launch/robot.launch": _F_LAUNCH})
+    _run_analysis(root)
+    markdown = (root / "migration" / "analysis.md").read_text(encoding="utf-8")
+    section = markdown.split("## Fleet configuration files", 1)[1].split("## Unresolved", 1)[0]
+    assert "No fleet configuration files were found." in section

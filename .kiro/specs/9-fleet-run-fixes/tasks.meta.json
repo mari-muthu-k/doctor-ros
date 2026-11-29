@@ -1,0 +1,277 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1. Write bug condition exploration test for A (fleet in a subfolder)": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931580
+      },
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887938446
+      },
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795888262134
+      }
+    ],
+    "2. Write bug condition exploration tests for B, C, D, E, F and G": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931645
+      },
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795888265270
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795891170880
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795891447541
+      }
+    ],
+    "3. Write preservation property tests (BEFORE implementing the fix)": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931705
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795891450626
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795892607152
+      }
+    ],
+    "4.1 A: add the Git layout, resolver and state store": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931744
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795892613964
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795892995514
+      }
+    ],
+    "4.2 A: scope the Git adapter and SetupService to the fleet folder": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931792
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795892998929
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795893952345
+      }
+    ],
+    "4.3 A: update services, MCP server and CLI": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931850
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795893955643
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795895262645
+      }
+    ],
+    "4.4 B: bind rospy arguments by signature": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931890
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795895265944
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795895949710
+      }
+    ],
+    "4.5 C: report robots started once per compose service": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931930
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795895953250
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795897546201
+      }
+    ],
+    "4.6 D and E: read binary PGM maps and fix git 2.34 checkout": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887931992
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795897549784
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795898281723
+      }
+    ],
+    "4.7 F: make analysis.md rows distinguishable": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887932033
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795898285176
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795898974174
+      }
+    ],
+    "4.8 G: update README and skills/migrate-fleet/SKILL.md": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887932075
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795898977886
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795899195442
+      }
+    ],
+    "4.9 Verify bug condition exploration tests now pass": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887932113
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795899198990
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795899756014
+      }
+    ],
+    "4.10 Verify preservation tests still pass": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887932164
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795899756747
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795900069209
+      }
+    ],
+    "5. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "49ebdaa8-60b3-4035-9dbb-2ba9b831e3b4",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795887932216
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795900069578
+      },
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795900528754
+      },
+      {
+        "executionId": "e97afa3c-991b-4c2e-a220-cbb7267dc77e",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795902343691
+      },
+      {
+        "executionId": "e97afa3c-991b-4c2e-a220-cbb7267dc77e",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795902865974
+      }
+    ],
+    "4. Fix the example fleet run defects (A to G)": [
+      {
+        "executionId": "248f4346-59e2-43a3-9460-b7220f126e04",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795900069285
+      }
+    ],
+    "4.5a C: resolve arguments passed through `<include>`": [
+      {
+        "executionId": "e97afa3c-991b-4c2e-a220-cbb7267dc77e",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795901016986
+      },
+      {
+        "executionId": "e97afa3c-991b-4c2e-a220-cbb7267dc77e",
+        "chatSessionId": "sess_7e166c64-9204-4a15-9342-059c9cf1ed9d",
+        "timestamp": 1795902337420
+      }
+    ]
+  }
+}

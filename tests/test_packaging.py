@@ -105,3 +105,23 @@ def test_built_artifacts_preserve_metadata_and_exact_entry_points():
         assert metadata["Version"] == __version__
         assert metadata["Requires-Python"] == ">=3.10"
         assert _requires_dist(metadata) == _EXPECTED_REQUIRES_DIST
+
+
+# --- Bug condition exploration: defect G (spec 9-example-fleet-run-fixes, task 2) ---
+# Expected to FAIL on unfixed code. Validates: Requirements 2.9, 2.21
+
+
+def test_g_readme_documents_local_checkout_and_subfolder_fleets():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "Test the Power against a local checkout" in readme
+    assert "uvx --from" in readme and "doctor-ros-mcp" in readme
+    assert "Fleets in a subfolder" in readme
+    assert "--yes" in readme
+    assert "confirm_subfolder" in readme or "confirmation" in readme.lower()
+    assert "<git dir>/doctor-ros/" in readme or ".git/doctor-ros" in readme
+
+
+def test_g_skill_tells_agent_to_confirm_subfolder_once():
+    skill = (ROOT / "skills" / "migrate-fleet" / "SKILL.md").read_text(encoding="utf-8")
+    assert "subfolder_confirmation_required" in skill
+    assert "confirm_subfolder" in skill

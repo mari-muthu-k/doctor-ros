@@ -9,6 +9,7 @@ from doctor_ros.domain.models import Diagnostic, SetupState, StageCommitResult, 
 from doctor_ros.domain.paths import ArtifactPolicy, ArtifactPolicyViolation, normalize_repository_relative_path
 from doctor_ros.ports.filesystem import FileSystem
 from doctor_ros.ports.git import GitRepository
+from doctor_ros.ports.state_store import LEGACY_STATE_PATH, FilesystemStateStore, StateStore
 
 class StageContextError(ValueError):
     """Raised when the authoritative setup state cannot define a stage context."""
@@ -17,25 +18,31 @@ class StageContextError(ValueError):
 class StageContextLoader:
     """Load and validate the authoritative setup record for later stages."""
 
-    STATE_PATH = ".git/doctor-ros/state.yaml"
+    STATE_PATH = LEGACY_STATE_PATH
 
-    def __init__(self, filesystem: FileSystem):
+    def __init__(self, filesystem: FileSystem, state_store: StateStore | None = None):
         self.filesystem = filesystem
+        self.state_store = state_store or FilesystemStateStore(filesystem)
 
     def load(self, repository_root: Path | str | None = None) -> StageContext:
         root = Path(repository_root or self.filesystem.root).expanduser().resolve()
         if root != self.filesystem.root.resolve():
             raise StageContextError("stage context repository root does not match the filesystem root")
-        if not self.filesystem.exists(self.STATE_PATH):
+        if not self.state_store.exists():
             raise StageContextError(
-                f"authoritative migration state is missing: {self.STATE_PATH}"
+                f"authoritative migration state is missing: {self.state_store.display_path}"
             )
         try:
-            state = SetupState.from_yaml(self.filesystem.read_text(self.STATE_PATH))
+            state = SetupState.from_yaml(self.state_store.read_text())
         except Exception as exc:
             raise StageContextError(
                 "authoritative migration state is invalid"
             ) from exc
+        layout = getattr(self.state_store, "layout", None)
+        if layout is not None and state.fleet_prefix != layout.prefix:
+            raise StageContextError(
+                "authoritative migration state belongs to a different fleet folder"
+            )
         return self._context(root, state)
 
     def load_with_override(
@@ -73,10 +80,11 @@ class StageContextLoader:
 def load_stage_context(
     filesystem: FileSystem,
     repository_root: Path | str | None = None,
+    state_store: StateStore | None = None,
 ) -> StageContext:
     """Functional convenience wrapper around :class:`StageContextLoader`."""
 
-    return StageContextLoader(filesystem).load(repository_root)
+    return StageContextLoader(filesystem, state_store).load(repository_root)
 
 
 class StageCommitter:

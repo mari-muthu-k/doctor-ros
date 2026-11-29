@@ -214,13 +214,15 @@ class BaselineService:
                 missing = Unavailable("baseline", f"baseline worktree could not be created: {exc}")
                 return BaselineObservation(missing, missing if import_bag is None else None, missing), {}
             try:
+                locate = getattr(self.git, "fleet_path_in", None)
+                fleet_dir = Path(locate(worktree)) if locate is not None else worktree
                 try:
-                    layout = WorkspaceLayoutDetector(worktree).detect(worktree)
+                    layout = WorkspaceLayoutDetector(fleet_dir).detect(fleet_dir)
                 except Exception:
                     layout = None
                 plan = BaselinePlan(
                     robot_id=robot.robot_id,
-                    worktree=worktree,
+                    worktree=fleet_dir,
                     output_dir=output,
                     image=self.image,
                     namespace=robot.namespace,
