@@ -130,7 +130,7 @@ class Pages:
     def render_dashboard(self, app: Any) -> Response:
         start = _e(app.start_folder)
         try:
-            fleets = tuple(app.scanner.scan())
+            fleets = tuple(sorted(app.scanner.scan(), key=lambda f: (f.name.lower(), str(f.path))))
         except FleetScanError as exc:
             return self._page("Doctor ROS", self._dashboard(start, f'<p class="empty">{_e(exc)}</p>'))
         if not fleets:
