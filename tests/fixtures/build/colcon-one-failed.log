@@ -1,0 +1,20 @@
+Starting >>> hospital_msgs
+Starting >>> hospital_nav
+Finished <<< hospital_msgs [1.24s]
+Starting >>> hospital_mission
+--- stderr: hospital_nav
+CMake Error at CMakeLists.txt:12 (find_package):
+  Could not find a package configuration file provided by "nav2_core"
+  with any of the following names:
+
+    nav2_coreConfig.cmake
+    nav2_core-config.cmake
+
+---
+Failed   <<< hospital_nav [0.52s, exited with code 2]
+Aborted  <<< hospital_mission [0.31s]
+
+Summary: 1 package finished [2.1s]
+  1 package failed: hospital_nav
+  1 package aborted: hospital_mission
+  1 package had stderr output: hospital_nav
