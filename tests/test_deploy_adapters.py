@@ -91,7 +91,7 @@ def test_exit_code_is_zero_only_for_success(tmp_path):
 def test_surfaces_are_exactly_six_and_deploy_has_a_target_option():
     assert COMMANDS == ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
     assert TOOL_NAMES == ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-    assert tuple(build_parser()._subparsers._group_actions[0].choices) == COMMANDS
+    assert tuple(build_parser()._subparsers._group_actions[0].choices) == (*COMMANDS, "start")
     assert build_parser().parse_args(["deploy"]).target == "site"
     with pytest.raises(SystemExit):
         build_parser().parse_args(["deploy", "--target", "cloud"])
