@@ -731,16 +731,23 @@ carries the traceability tag:
   rather than real Docker/Git: full dashboard response ≤15s (4.9) and ≤12s
   specifically under parallel Compose queries (5.9).
 - **Example-fleets integration suite** (Requirement 10), run against
-  `C:\Users\marim\Documents\example-fleets` with Docker, internet access and the
+  the Example_Fleets_Location with Docker, internet access and the
   browser replaced by test doubles (`ComposePsRunner` fake,
-  `browser_opener` no-op):
-  - discovery finds both `my_hospital_fleet` and `hospital_fleets` with distinct
-    `fleet_id`s (10.1);
-  - `/` returns 200 and contains a row for each (10.2);
-  - `/fleet/<id>` returns 200 for each and 404 for an unknown id (10.3);
+  `browser_opener` no-op). The location is read from the environment variable
+  `DOCTOR_ROS_EXAMPLE_FLEETS` and defaults to the `examples/` Git submodule of
+  this repository (the example-fleets repository) when the variable is unset
+  (10.8). No test hard-codes a machine-specific path. The submodule is pinned to
+  a commit from before `hospital_fleets` existed, so the tests expect
+  `my_hospital_fleet` always and expect `hospital_fleets` only when the folder
+  `hospital_fleets` exists at the location:
+  - discovery finds `my_hospital_fleet`, and `hospital_fleets` when its folder
+    exists, with distinct `fleet_id`s (10.1);
+  - `/` returns 200 and contains a row for each expected fleet (10.2);
+  - `/fleet/<id>` returns 200 for each expected fleet and 404 for an unknown id (10.3);
   - every bound socket of the running server resolves to `127.0.0.1` (10.4);
-  - these tests are skipped (not passed) with a reason naming the fixed path
-    when `C:\Users\marim\Documents\example-fleets` does not exist (10.6);
+  - these tests are skipped (not passed) when the location does not exist or is
+    empty (CI checks out without submodules); the skip reason names the
+    resolved location and `DOCTOR_ROS_EXAMPLE_FLEETS` (10.6);
   - reading the report/chart from `my_hospital_fleet`'s current state (today,
     `analyze: incomplete` on `ros2-jazzy-doctor`, not yet `migrate: success`)
     confirms the repository's checked-out branch, `git status --porcelain`
@@ -754,6 +761,11 @@ carries the traceability tag:
     `pytest -m 'not ros_containers and not rmf_containers and not fleet_demo'`
     default filter correctly (no real `docker compose` execution needed for
     these four checks; a Compose test double is injected).
+- **Manual smoke check** (not an automated test), done once before the PR: run
+  `doctor-ros start` against `C:\Users\marim\Documents\example-fleets` (a
+  checkout that has `hospital_fleets`) and use `curl` on the Dashboard_Page to
+  confirm that rows for both `my_hospital_fleet` and `hospital_fleets` are
+  returned (3.7). This is the only place that path appears.
 
 All scratch files produced while developing or debugging this feature (temporary
 compose fixtures, ad hoc server logs, etc.) go under `%TEMP%`, never inside the

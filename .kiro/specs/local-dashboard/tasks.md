@@ -155,10 +155,14 @@ Conventions for every Phase 1 task:
 
 - [ ] 8. Example-fleets tests
   - [ ] 8.1 Write the example-fleets integration tests
-    - Run against `C:\Users\marim\Documents\example-fleets` with a fake `ComposePsRunner` and a no-op `browser_opener`. Check: `my_hospital_fleet` and `hospital_fleets` are discovered with distinct ids; `/` returns 200 with one row each; `/fleet/<id>` returns 200 for both and 404 for an unknown id; the server accepts a connection on 127.0.0.1 and every listening socket of the process is bound to 127.0.0.1; report and chart reads leave the branch, `git status --porcelain` and index identical.
-    - Skip with a reason naming the missing path when the folder does not exist (never report as passed). Make the tests compatible with the existing `-m 'not ros_containers and not rmf_containers and not fleet_demo'` filter.
+    - Read the Example_Fleets_Location from the environment variable `DOCTOR_ROS_EXAMPLE_FLEETS`, defaulting to the `examples/` submodule of this repository when unset. Do not hard-code any machine-specific path. Run with a fake `ComposePsRunner` and a no-op `browser_opener`. The submodule is pinned to a commit from before `hospital_fleets` existed, so expect `my_hospital_fleet` always and `hospital_fleets` only when the folder `hospital_fleets` exists at the location. Check: the expected fleets are discovered with distinct ids; `/` returns 200 with one row each; `/fleet/<id>` returns 200 for each and 404 for an unknown id; the server accepts a connection on 127.0.0.1 and every listening socket of the process is bound to 127.0.0.1; report and chart reads leave the branch, `git status --porcelain` and index identical.
+    - Skip with a reason naming the location and `DOCTOR_ROS_EXAMPLE_FLEETS` when the location does not exist or is empty, as in CI without submodules (never report as passed). Make the tests compatible with the existing `-m 'not ros_containers and not rmf_containers and not fleet_demo'` filter.
     - Commit: `test dashboard on example fleets`
-    - _Requirements: 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 3.7_
+    - _Requirements: 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 3.7_
+
+  - [ ] 8.2 Smoke check with curl against C:\Users\marim\Documents\example-fleets before the PR
+    - Manual check, not an automated test. Run `doctor-ros start -r C:\Users\marim\Documents\example-fleets` in a terminal, then use `curl http://127.0.0.1:8765/` and confirm that rows for both `my_hospital_fleet` and `hospital_fleets` are returned. Stop the server with Ctrl+C. Record the result in the PR description.
+    - _Requirements: 3.7, 10.2_
 
 - [ ] 9. Checkpoint - Ensure all tests pass
   - Run the required (non-optional) tests with the default marker filter. Do not run the `*` property tests. Ensure all tests pass, ask the user if questions arise.
@@ -216,7 +220,7 @@ Everything below is specified for later (Requirements 11 to 14). Do not start th
 ## Notes
 
 - Phase 1 runs only the non-optional tasks 1 to 10. Every `*` sub-task is skipped in Phase 1.
-- The dependency graph lists Phase 2 tasks in the last waves, after the pull request task (10.1), so Phase 1 scheduling ends at wave 6.
+- The dependency graph lists Phase 2 tasks in the last waves, after the pull request task (10.1), so Phase 1 scheduling ends at wave 7. The manual smoke check (8.2) runs in wave 6, before the PR task.
 - Property tests use Hypothesis (already a dev dependency) with `max_examples=100` and a `# Feature: local-dashboard, Property N: <title>` tag, when they are run later.
 - Required unit and integration tests are not marked optional, by the user's preference.
 
@@ -231,12 +235,13 @@ Everything below is specified for later (Requirements 11 to 14). Do not start th
     { "id": 3, "tasks": ["7.2", "7.3", "1.4", "2.3", "3.3", "4.3", "5.3", "6.3"] },
     { "id": 4, "tasks": ["7.4", "7.5"] },
     { "id": 5, "tasks": ["8.1", "7.6"] },
-    { "id": 6, "tasks": ["10.1"] },
-    { "id": 7, "tasks": ["11.1"] },
-    { "id": 8, "tasks": ["12.1"] },
-    { "id": 9, "tasks": ["12.2", "13.1"] },
-    { "id": 10, "tasks": ["13.2", "14.1", "15.1"] },
-    { "id": 11, "tasks": ["14.2", "15.2"] }
+    { "id": 6, "tasks": ["8.2"] },
+    { "id": 7, "tasks": ["10.1"] },
+    { "id": 8, "tasks": ["11.1"] },
+    { "id": 9, "tasks": ["12.1"] },
+    { "id": 10, "tasks": ["12.2", "13.1"] },
+    { "id": 11, "tasks": ["13.2", "14.1", "15.1"] },
+    { "id": 12, "tasks": ["14.2", "15.2"] }
   ]
 }
 ```

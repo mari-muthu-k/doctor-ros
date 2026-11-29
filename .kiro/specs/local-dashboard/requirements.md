@@ -18,6 +18,7 @@ Constraints for both phases: the server uses the Python standard library and sta
 - **Dashboard_Page**: The page at `/` that lists the discovered fleets.
 - **Fleet_Page**: The page for one discovered fleet, at `/fleet/<fleet_id>`.
 - **Start_Folder**: The folder from which the Start_Command is run, or the folder given with `-r` or `--repository`.
+- **Example_Fleets_Location**: The folder holding the example fleets used by the automated tests. It is the value of the environment variable `DOCTOR_ROS_EXAMPLE_FLEETS`, or the `examples/` folder (a Git submodule of the example-fleets repository) of this repository when the variable is unset.
 - **Fleet**: A folder that has a compose file and at least one ROS package, or a folder for which Doctor ROS has recorded migration state.
 - **Discovered_Fleet**: A Fleet found by the Fleet_Scanner. Only a Discovered_Fleet can be shown or acted on.
 - **Fleet_Scanner**: The part of the Dashboard_Server that finds Fleets under the Start_Folder.
@@ -88,7 +89,7 @@ Constraints for both phases: the server uses the Python standard library and sta
 4. THE Fleet_Scanner SHALL skip folders whose names start with a dot and folders named `node_modules`, `build`, `install` or `log`, and SHALL NOT descend into them.
 5. THE Fleet_Scanner SHALL give each Discovered_Fleet a `fleet_id` that is unique among the Discovered_Fleets and stable across restarts of the Dashboard_Server for the same folder path.
 6. WHEN the Dashboard_Page is requested, THE Fleet_Scanner SHALL rescan the Start_Folder before the response is sent, so that a fleet folder added or removed since the last request is reflected in that response.
-7. WHEN the Start_Folder is `C:\Users\marim\Documents\example-fleets`, THE Fleet_Scanner SHALL record both `my_hospital_fleet` and `hospital_fleets` as Discovered_Fleets.
+7. WHEN the Start_Folder is the Example_Fleets_Location, THE Fleet_Scanner SHALL record `my_hospital_fleet` as a Discovered_Fleet, and SHALL record `hospital_fleets` as a Discovered_Fleet when the folder `hospital_fleets` exists in the Example_Fleets_Location.
 8. IF a folder cannot be read, THEN THE Fleet_Scanner SHALL skip that folder, record no Discovered_Fleet for it, and continue with the remaining folders without stopping the Dashboard_Server.
 9. IF the Start_Folder does not exist or cannot be read, THEN THE Start_Command SHALL print an error message that names the Start_Folder and exit with a non-zero status without starting the Dashboard_Server.
 10. WHEN a folder is recorded as a Discovered_Fleet, THE Fleet_Scanner SHALL NOT also record its subfolders as separate Discovered_Fleets unless each subfolder itself meets criterion 2 or 3.
@@ -196,13 +197,14 @@ Constraints for both phases: the server uses the Python standard library and sta
 
 #### Acceptance Criteria
 
-1. WHEN the Fleet_Scanner runs on the example-fleets repository, THE automated tests SHALL confirm that the set of Discovered_Fleets contains `my_hospital_fleet` and `hospital_fleets`, each with a distinct `fleet_id`.
-2. WHEN the Dashboard_Server runs on the example-fleets repository, THE automated tests SHALL confirm that a request for the Dashboard_Page returns status 200 and that the page contains one row for `my_hospital_fleet` and one row for `hospital_fleets`.
-3. WHEN the Dashboard_Server runs on the example-fleets repository, THE automated tests SHALL confirm that a request for the Fleet_Page of each of the two fleets returns status 200 and that a request for the Fleet_Page of an unknown `fleet_id` returns status 404.
+1. WHEN the Fleet_Scanner runs on the Example_Fleets_Location, THE automated tests SHALL confirm that the set of Discovered_Fleets contains `my_hospital_fleet`, and contains `hospital_fleets` when the folder `hospital_fleets` exists in the Example_Fleets_Location, each with a distinct `fleet_id`.
+2. WHEN the Dashboard_Server runs on the Example_Fleets_Location, THE automated tests SHALL confirm that a request for the Dashboard_Page returns status 200 and that the page contains one row for `my_hospital_fleet`, and one row for `hospital_fleets` when the folder `hospital_fleets` exists in the Example_Fleets_Location.
+3. WHEN the Dashboard_Server runs on the Example_Fleets_Location, THE automated tests SHALL confirm that a request for the Fleet_Page of each Discovered_Fleet named in criterion 1 returns status 200 and that a request for the Fleet_Page of an unknown `fleet_id` returns status 404.
 4. WHEN the Dashboard_Server is started by the automated tests, THE automated tests SHALL confirm that the Dashboard_Server accepts a connection on 127.0.0.1 and that every listening socket of the Dashboard_Server process is bound to 127.0.0.1.
 5. THE automated tests SHALL run without Docker, without internet access and without a browser, by replacing the Docker Compose query and the browser opening with test doubles.
-6. IF the example-fleets repository is not available at the test location, THEN THE automated tests SHALL report the tests that need it as skipped with a reason that names the missing location, and SHALL NOT report them as passed.
+6. IF the Example_Fleets_Location does not exist or is empty, THEN THE automated tests SHALL report the tests that need it as skipped with a reason that names the location and the variable `DOCTOR_ROS_EXAMPLE_FLEETS`, and SHALL NOT report them as passed.
 7. WHEN the Report_File and the Chart_File of a fleet are read from its Migration_Branch, THE automated tests SHALL confirm that the name of the checked-out branch, the output of `git status --porcelain` and the index contents are identical before and after the read.
+8. IF the environment variable `DOCTOR_ROS_EXAMPLE_FLEETS` is unset, THEN THE automated tests SHALL use the `examples/` folder of this repository as the Example_Fleets_Location.
 
 ### Requirement 11: Bring a generated ROS 2 fleet up (Phase 2)
 
