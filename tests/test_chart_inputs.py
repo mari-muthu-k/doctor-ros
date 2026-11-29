@@ -10,7 +10,7 @@ from hypothesis import given, settings, strategies as st
 from doctor_ros.chart.collect import collect_chart
 from doctor_ros.chart.model import ChartInputs
 from doctor_ros.report.collect import BUILD_PATH, VERIFICATION_PATH
-from tests.test_chart_collect import _changes, _texts
+from fakes.chart import artifact_texts as _texts, changes_payload as _changes
 
 _VERDICTS = ("PASS", "PARTIAL", "FAIL", "UNRESOLVED")
 
