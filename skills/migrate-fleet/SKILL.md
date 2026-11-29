@@ -12,7 +12,7 @@ metadata:
 
 ## Overview
 
-Doctor ROS moves a ROS 1 robot fleet to ROS 2 Jazzy and Open-RMF, one robot at a time, while the rest of the fleet keeps working. A single robot is a fleet of one and follows the same flow. All work happens on a migration branch (default `ros2-jazzy`); existing branches are never changed. Every stage writes its results under `migration/` and commits them, including failures, and `migration/report.html` is regenerated with each stage commit.
+Doctor ROS moves a ROS 1 robot fleet to ROS 2 Jazzy and Open-RMF, one robot at a time, while the rest of the fleet keeps working. A single robot is a fleet of one and follows the same flow. All work happens on a migration branch (default `ros2-jazzy`); existing branches are never changed. Every stage writes its results under `migration/` and commits them, including failures, and `migration/report.html` is regenerated with each stage commit. The patient chart `migration/patient-chart.html` is regenerated with every stage commit too.
 
 The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro.
 
