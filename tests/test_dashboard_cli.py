@@ -23,7 +23,7 @@ class FakePages:
     def render_fleet(self, app, fleet):
         return Response(200, {}, b"fleet")
 
-    def render_not_found(self):
+    def render_not_found(self, app=None):
         return Response(404, {}, b"missing")
 
 

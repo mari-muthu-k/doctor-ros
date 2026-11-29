@@ -7,9 +7,23 @@
 <link rel="stylesheet" href="/web/app.css">
 </head>
 <body>
-<header class="site"><a class="logo" href="/">{{logo}}</a></header>
+<aside class="sidebar">
+<a class="brand" href="/">{{logo}}<span class="wordmark">Doctor ROS</span></a>
+<nav class="nav" aria-label="Main">
+<a class="nav-item" href="/"{{fleets_current}}>Fleets</a>
+<ul class="nav-fleets">
+{{nav_fleets}}
+</ul>
+</nav>
+<div class="side-foot">
+<p>Doctor ROS {{version}}</p>
+<p class="mono" title="{{start_folder}}">{{start_folder}}</p>
+</div>
+</aside>
 <main>
+<div class="content">
 {{content}}
+</div>
 </main>
 </body>
 </html>

@@ -13,8 +13,9 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
+from doctor_ros import __version__
 from doctor_ros.dashboard.credits import (
     CreditsReadResult,
     CreditsStore,
@@ -22,7 +23,7 @@ from doctor_ros.dashboard.credits import (
     credits_path_for,
     total_text,
 )
-from doctor_ros.dashboard.git_read import CHART, REPORT, FileInfo, GitFileReader
+from doctor_ros.dashboard.git_read import CHART, REPORT, FileInfo, GitFileReader, MAX_BYTES
 from doctor_ros.dashboard.live_status import UNKNOWN, LiveStatusGateway, LiveStatusResult
 from doctor_ros.dashboard.ros_label import HISTORY_UNREADABLE, RosLabel, derive_ros_label
 from doctor_ros.dashboard.router import Response
@@ -33,10 +34,11 @@ from doctor_ros.resources import read_logo_svg
 
 DEADLINE_SECONDS = 15.0
 MAX_WORKERS = 8
-FALLBACK_LOGO = '<span class="logo-text">Doctor ROS</span>'
+MAX_SQUARES = 12
+FALLBACK_LOGO = '<span class="logo-mark logo-fallback" aria-hidden="true">D</span>'
 NORMAL_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'"
 FILES = {"report": ("Report", REPORT), "chart": ("Patient chart", CHART)}
-LIVE_CLASSES = {"running": "s-ok", "stopped": "s-idle", "partly running": "s-warn", "unknown": "s-idle"}
+LIVE_CLASSES = {"running": "running", "stopped": "stopped", "partly running": "partly", "unknown": "unknown"}
 FALLBACK_LABEL = RosLabel("ROS 1", HISTORY_UNREADABLE, None, False)
 _SLOT = re.compile(r"\{\{(\w+)\}\}")
 
@@ -85,31 +87,84 @@ def _logo_markup() -> str:
     return FALLBACK_LOGO
 
 
-def _field(label: str, value_html: str) -> str:
-    return f'<p class="field"><span class="muted">{_e(label)}:</span> {value_html}</p>'
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
-def _summary(view: FleetView) -> str:
-    """The fields shared by a dashboard row and the fleet page."""
-    ros = f'<span class="state">{_e(view.ros_label)}</span>'
-    if view.ros_note:
-        ros += f' <span class="note">({_e(view.ros_note)})</span>'
-    live = f'<span class="state {LIVE_CLASSES.get(view.live_status, "s-idle")}">{_e(view.live_status)}</span>'
-    count = f"{view.running_count} of {view.robot_count} robots running"
-    return "\n".join((
-        _field("Folder", f'<span class="path">{_e(view.fleet.path)}</span>'),
-        _field("ROS label", ros),
-        _field("Live status", live),
-        _field("Robots", _e(count)),
-    ))
+def _mono(text: Any) -> str:
+    return f'<span class="mono">{_e(text)}</span>'
+
+
+def _sort_key(fleet: DiscoveredFleet) -> tuple[str, str]:
+    return (fleet.name.lower(), str(fleet.path))
+
+
+# ---- small building blocks shared by the pages -------------------------------
+
+
+def _pill(label: str) -> str:
+    extra = " pill-2" if label == "ROS 2" else ""
+    return f'<span class="pill{extra}">{_e(label)}</span>'
+
+
+def _status(live_status: str) -> str:
+    kind = LIVE_CLASSES.get(live_status, "unknown")
+    return f'<span class="status status-{kind}"><span class="dot dot-{kind}" aria-hidden="true"></span>{_e(_sentence(live_status))}</span>'
+
+
+def _bots(running: int, total: int, count_text: str, hidden_suffix: str = "") -> str:
+    """Robot squares (filled when running, at most 12) followed by a count."""
+    shown = min(total, MAX_SQUARES)
+    filled = max(0, min(running, shown))
+    squares = '<span class="bot bot-on"></span>' * filled + '<span class="bot"></span>' * (shown - filled)
+    more = f'<span class="bot-more">+{total - shown}</span>' if total > shown else ""
+    suffix = f'<span class="sr-only">{_e(hidden_suffix)}</span>' if hidden_suffix else ""
+    return (
+        f'<span class="bots"><span class="bot-squares" aria-hidden="true">{squares}</span>{more}'
+        f'<span class="bot-count">{_e(count_text)}{suffix}</span></span>'
+    )
+
+
+def _notice(kind: str, title: str, body_html: str = "") -> str:
+    """A small notice row; ``kind`` is ``warn`` (amber) or ``error`` (red). ``title`` is escaped here."""
+    body = f'\n<p class="notice-body">{body_html}</p>' if body_html else ""
+    return (
+        f'<div class="notice"><span class="dot dot-{kind}" aria-hidden="true"></span>'
+        f'<div><p class="notice-title">{_e(title)}</p>{body}</div></div>'
+    )
+
+
+def _empty_state(title: str, *paragraphs: str) -> str:
+    body = "\n".join(f"<p>{_e(text)}</p>" for text in paragraphs)
+    return f'<div class="panel empty-state">\n<h2>{_e(title)}</h2>\n{body}\n</div>'
 
 
 def _row(view: FleetView) -> str:
-    href = f"/fleet/{_e(view.fleet.fleet_id)}"
+    fleet = view.fleet
+    path = _e(fleet.path)
+    stack = _pill(view.ros_label)
+    if view.ros_note:
+        stack += f'\n<span class="hint">{_e(_sentence(view.ros_note))}</span>'
+    count = f"{view.running_count}/{view.robot_count}"
     return (
-        f'<li class="fleet-row">\n<h2><a href="{href}">{_e(view.fleet.name)}</a></h2>\n'
-        f"{_summary(view)}\n</li>"
+        f'<li><a class="fleet-row" href="/fleet/{_e(fleet.fleet_id)}">\n'
+        f'<span class="cell-fleet"><span class="fleet-name">{_e(fleet.name)}</span>'
+        f'<span class="fleet-path mono" title="{path}">{path}</span></span>\n'
+        f'<span class="cell-stack">{stack}</span>\n'
+        f'<span class="cell-status">{_status(view.live_status)}</span>\n'
+        f'<span class="cell-robots">{_bots(view.running_count, view.robot_count, count, " robots running")}</span>\n'
+        "</a></li>"
     )
+
+
+def _nav_fleets(fleets: Iterable[DiscoveredFleet], current_id: str | None) -> str:
+    items = []
+    for fleet in fleets:
+        current = ' aria-current="page"' if fleet.fleet_id == current_id else ""
+        items.append(
+            f'<li><a class="nav-fleet" href="/fleet/{_e(fleet.fleet_id)}" title="{_e(fleet.name)}"{current}>{_e(fleet.name)}</a></li>'
+        )
+    return "\n".join(items)
 
 
 class Pages:
@@ -130,27 +185,47 @@ class Pages:
     def render_dashboard(self, app: Any) -> Response:
         start = _e(app.start_folder)
         try:
-            fleets = tuple(sorted(app.scanner.scan(), key=lambda f: (f.name.lower(), str(f.path))))
+            fleets = tuple(sorted(app.scanner.scan(), key=_sort_key))
         except FleetScanError as exc:
-            return self._page("Doctor ROS", self._dashboard(start, f'<p class="empty">{_e(exc)}</p>'))
+            lede = f'Start folder {_mono(app.start_folder)}'
+            body = f'<div class="panel">{_notice("error", str(exc))}</div>'
+            return self._page("Doctor ROS", self._dashboard(lede, body), app, (), "dashboard")
+        count = len(fleets)
+        lede = f'{count} fleet{"" if count == 1 else "s"} in {_mono(app.start_folder)}'
         if not fleets:
-            return self._page("Doctor ROS", self._dashboard(start, f'<p class="empty">No fleets found in {start}</p>'))
+            body = _empty_state(
+                f"No fleets found in {app.start_folder}",
+                "A fleet folder has a Compose file and a ROS package, or a recorded Doctor ROS migration. "
+                "Pick another start folder, or ask Kiro to migrate a fleet with the Doctor ROS power.",
+            )
+            return self._page("Doctor ROS", self._dashboard(lede, body), app, fleets, "dashboard")
         labels, live = self._collect(fleets, many=True)
         views = [build_fleet_view(f, labels[f.fleet_id], live.get(f.fleet_id, UNKNOWN)) for f in fleets]
-        rows = '<ul class="fleet-list">\n' + "\n".join(_row(view) for view in views) + "\n</ul>"
-        return self._page("Doctor ROS", self._dashboard(start, rows))
+        body = (
+            '<section class="panel fleet-panel" aria-label="Fleets">\n'
+            '<div class="list-head" aria-hidden="true"><span>Fleet</span><span>Stack</span><span>Status</span><span>Robots</span></div>\n'
+            '<ul class="fleet-list">\n' + "\n".join(_row(view) for view in views) + "\n</ul>\n</section>"
+        )
+        return self._page("Doctor ROS", self._dashboard(lede, body), app, fleets, "dashboard")
 
     def render_fleet(self, app: Any, fleet: DiscoveredFleet) -> Response:
         labels, live = self._collect((fleet,), many=False)
         view = build_fleet_view(fleet, labels[fleet.fleet_id], live.get(fleet.fleet_id, UNKNOWN))
+        kind, infos = self._file_infos(view)
+        commit = next((info.short_commit[:7] for info in infos.values() if info.short_commit), None)
+        credits_html, credits_total = self._credits(fleet)
         content = _fill(_template("fleet.html"), {
             "name": _e(fleet.name),
-            "summary": _summary(view),
-            "files": self._files(view),
-            "credits": self._credits(fleet),
+            "pill": _pill(view.ros_label),
+            "status": _status(view.live_status),
+            "meta": self._meta(view, commit),
+            "facts": self._facts(view, commit, credits_total),
+            "report": self._viewer(view, "report", kind, infos.get("report")),
+            "chart": self._viewer(view, "chart", kind, infos.get("chart")),
+            "credits": credits_html,
             "rmf": self._rmf(view),
         })
-        return self._page(fleet.name, content)
+        return self._page(fleet.name, content, app, self._scan_quietly(app), fleet.fleet_id)
 
     def render_file(self, app: Any, fleet: DiscoveredFleet, which: str) -> Response:
         """The raw report or chart text, served only to the sandboxed iframe."""
@@ -168,9 +243,13 @@ class Pages:
             "X-Content-Type-Options": "nosniff",
         }, content.text.encode("utf-8"))
 
-    def render_not_found(self) -> Response:
-        content = '<h1>Page not found</h1>\n<p><a href="/">Back to all fleets</a></p>'
-        return self._page("Not found", content, status=404)
+    def render_not_found(self, app: Any = None) -> Response:
+        content = (
+            '<header class="page-head">\n<h1>Page not found</h1>\n'
+            '<p class="lede">That page does not exist, or the fleet is no longer in the start folder.</p>\n</header>\n'
+            '<p><a class="btn" href="/">Back to fleets</a></p>'
+        )
+        return self._page("Not found", content, app, self._scan_quietly(app), None, status=404)
 
     # ---- helpers ------------------------------------------------------------
 
@@ -183,12 +262,36 @@ class Pages:
         }, b"Not found")
 
     @staticmethod
-    def _dashboard(start: str, rows: str) -> str:
-        return _fill(_template("dashboard.html"), {"start_folder": start, "rows": rows})
+    def _dashboard(lede: str, rows: str) -> str:
+        return _fill(_template("dashboard.html"), {"lede": lede, "rows": rows})
 
     @staticmethod
-    def _page(title: str, content: str, status: int = 200) -> Response:
-        html = _fill(_template("base.html"), {"title": _e(title), "logo": _logo_markup(), "content": content})
+    def _scan_quietly(app: Any) -> tuple[DiscoveredFleet, ...]:
+        """Fleet names for the sidebar; a failing scan just leaves the list empty."""
+        try:
+            return tuple(sorted(app.scanner.scan(), key=_sort_key))
+        except Exception:
+            return ()
+
+    @staticmethod
+    def _page(
+        title: str,
+        content: str,
+        app: Any,
+        fleets: Iterable[DiscoveredFleet],
+        current: str | None,
+        status: int = 200,
+    ) -> Response:
+        start = _e(getattr(app, "start_folder", "") or "")
+        html = _fill(_template("base.html"), {
+            "title": _e(title),
+            "logo": _logo_markup(),
+            "fleets_current": ' aria-current="page"' if current == "dashboard" else "",
+            "nav_fleets": _nav_fleets(fleets, None if current == "dashboard" else current),
+            "version": _e(__version__),
+            "start_folder": start,
+            "content": content,
+        })
         return Response(status, {
             "Content-Type": "text/html; charset=utf-8",
             "Content-Security-Policy": NORMAL_CSP,
@@ -230,19 +333,13 @@ class Pages:
 
     # ---- fleet page sections -------------------------------------------------
 
-    def _files(self, view: FleetView) -> str:
-        parts = []
-        for which, (title, name) in FILES.items():
-            parts.append(f"<h3>{_e(title)}</h3>")
-            if not view.has_state:
-                parts.append('<p class="muted">no migration recorded</p>')
-                continue
-            if view.branch is None:
-                parts.append(f'<p class="note">Git error: {_e(view.ros_note or "state unreadable")}</p>')
-                continue
-            info = self._stat(view, name)
-            parts.append(self._file_block(view.fleet.fleet_id, which, title, info))
-        return "\n".join(parts)
+    def _file_infos(self, view: FleetView) -> tuple[str, dict[str, FileInfo]]:
+        """``none`` without a migration, ``error`` when the branch is unknown, else ``git`` plus one FileInfo per file."""
+        if not view.has_state:
+            return "none", {}
+        if view.branch is None:
+            return "error", {}
+        return "git", {which: self._stat(view, name) for which, (_, name) in FILES.items()}
 
     def _stat(self, view: FleetView, name: str) -> FileInfo:
         try:
@@ -251,63 +348,122 @@ class Pages:
             return FileInfo("branch_unreadable", branch=view.branch, error=str(exc) or "git failed")
 
     @staticmethod
-    def _file_block(fleet_id: str, which: str, title: str, info: FileInfo) -> str:
-        lines = []
-        if info.branch:
-            commit = f", commit {_e((info.short_commit or '')[:7])}" if info.short_commit else ""
-            lines.append(f'<p class="frame-note">Branch: {_e(info.branch)}{commit}</p>')
-        if info.status == "ok":
-            src = f"/fleet/{_e(fleet_id)}/file/{which}"
-            lines.append(f'<iframe sandbox="" src="{src}" title="{_e(title)}"></iframe>')
-        elif info.status == "not_found":
-            lines.append('<p class="muted">not generated yet</p>')
-        elif info.status == "too_large":
-            lines.append('<p class="note">file too large to show</p>')
-        elif info.status == "timed_out":
-            lines.append('<p class="note">Git read timed out</p>')
-        else:
-            lines.append(f'<p class="note">Git error: {_e(info.error or "branch unreadable")}</p>')
-        return "\n".join(lines)
-
-    def _credits(self, fleet: DiscoveredFleet) -> str:
-        store = CreditsStore(credits_path_for(fleet.path, fleet.fleet_id))
-        parts = []
-        try:
-            store.ensure_exists()
-        except CreditsWriteError as exc:
-            parts.append(f'<p class="note">{_e(exc)}</p>')
-        result = store.read()
-        parts.append(f'<p class="field"><span class="muted">Credits file:</span> <span class="path">{_e(store.path)}</span></p>')
-        if result.parse_error:
-            verb = "read" if result.parse_error.startswith("cannot read") else "parse"
-            parts.append(f'<p class="note">Cannot {verb} credits file {_e(store.path)}</p>')
-        parts.append(f'<p class="field"><span class="muted">Total:</span> <span class="state">{_e(total_text(result.total))}</span></p>')
-        parts.append(self._entries(result))
+    def _meta(view: FleetView, commit: str | None) -> str:
+        path = _e(view.fleet.path)
+        parts = [f'<span class="mono" title="{path}">{path}</span>']
+        if view.branch:
+            parts.append(f"<span>Branch {_mono(view.branch)}</span>")
+            if commit:
+                parts.append(f"<span>Commit {_mono(commit)}</span>")
         return "\n".join(parts)
 
     @staticmethod
-    def _entries(result: CreditsReadResult) -> str:
-        if not result.entries and not result.invalid_positions:
-            return '<p class="muted">No entries yet.</p>'
-        lines = []
-        if result.entries:
-            lines.append("<table>\n<tr><th>Date</th><th>Stage</th><th>Credits</th><th>Note</th></tr>")
-            for entry in CreditsStore.sorted_for_display(result.entries):
-                lines.append(
-                    f"<tr><td>{_e(entry.date)}</td><td>{_e(entry.stage)}</td>"
-                    f"<td>{_e(total_text(entry.credits))}</td><td>{_e(entry.note)}</td></tr>"
-                )
-            lines.append("</table>")
+    def _facts(view: FleetView, commit: str | None, credits_total: str) -> str:
+        robots = _bots(view.running_count, view.robot_count, f"{view.running_count} of {view.robot_count} running")
+        if view.branch:
+            migration = _mono(view.branch) + (_mono(commit) if commit else "")
+            if view.ros_note:
+                migration += f'<span class="hint">{_e(_sentence(view.ros_note))}</span>'
+        elif view.has_state:
+            migration = f'<span class="hint">{_e(_sentence(view.ros_note or "state unreadable"))}</span>'
+        else:
+            migration = '<span class="muted">Not started</span>'
+        facts = (("Robots", robots), ("Migration", migration), ("Kiro credits", f'<span class="fact-num">{_e(credits_total)}</span>'))
+        return "\n".join(
+            f'<div class="fact"><p class="fact-label">{label}</p><div class="fact-value">{value}</div></div>'
+            for label, value in facts
+        )
+
+    @staticmethod
+    def _viewer(view: FleetView, which: str, kind: str, info: FileInfo | None) -> str:
+        title, name = FILES[which]
+        if kind == "none":
+            return _empty_state(
+                "No migration yet",
+                "Ask Kiro to migrate this fleet with the Doctor ROS power. "
+                "The report and patient chart show up here after the first stage commit.",
+            )
+        if kind == "error" or info is None:
+            error = _notice("error", f"Git error: {view.ros_note or 'state unreadable'}")
+            return f'<div class="panel">{error}</div>'
+        source = ""
+        if info.branch:
+            source = f"from {_mono(info.branch)}"
+            if info.short_commit:
+                source += f" at {_mono(info.short_commit[:7])}"
+        fleet_id = _e(view.fleet.fleet_id)
+        link = ""
+        if info.status == "ok":
+            link = f'<a class="btn" href="/fleet/{fleet_id}/file/{which}" target="_blank" rel="noopener">Open in new tab</a>'
+        bar = (
+            f'<div class="viewer-bar"><h2 class="sr-only">{_e(title)}</h2>'
+            f'<span class="viewer-file mono">{_e(name)}</span>'
+            f'<span class="viewer-src">{source}</span>{link}</div>'
+        )
+        if info.status == "ok":
+            src = f"/fleet/{fleet_id}/file/{which}"
+            body = f'<iframe sandbox="" src="{src}" title="{_e(title)}" loading="lazy"></iframe>'
+        elif info.status == "not_found":
+            where = f" on {_mono(info.branch)}" if info.branch else ""
+            body = _notice("warn", "Not generated yet", f"{_e(name)} is not committed{where}.")
+        elif info.status == "too_large":
+            limit = MAX_BYTES // (1024 * 1024)
+            body = _notice("warn", "File too large to show", f"{_e(name)} is larger than {limit} MiB, so it is not loaded here.")
+        elif info.status == "timed_out":
+            body = _notice("warn", "Git read timed out", "Git did not answer in time. Reload the page to try again.")
+        else:
+            body = _notice("error", f"Git error: {info.error or 'branch unreadable'}")
+        return f'<div class="panel">\n{bar}\n{body}\n</div>'
+
+    def _credits(self, fleet: DiscoveredFleet) -> tuple[str, str]:
+        """The credits panel and the total text for the facts row."""
+        store = CreditsStore(credits_path_for(fleet.path, fleet.fleet_id))
+        notices = []
+        try:
+            store.ensure_exists()
+        except CreditsWriteError as exc:
+            notices.append(_notice("error", _sentence(str(exc))))
+        result = store.read()
+        if result.parse_error:
+            verb = "read" if result.parse_error.startswith("cannot read") else "parse"
+            notices.append(_notice("error", f"Cannot {verb} credits file {store.path}"))
         for position in result.invalid_positions:
-            lines.append(f'<p class="note">invalid entry at position {position}</p>')
-        return "\n".join(lines)
+            notices.append(_notice("warn", f"Invalid entry at position {position}", "It is left out of the total."))
+        parts = ['<div class="panel">']
+        parts.extend(notices)
+        parts.append(
+            f'<div class="credits-total"><span class="total-num">{_e(f"{result.total:.2f}")}</span>'
+            '<span class="total-unit">credits</span></div>'
+        )
+        parts.append(self._entries(result))
+        parts.append(
+            '<div class="helper"><p>Credits come from credits.yaml. Add one entry per stage with date, stage, credits and note.</p>'
+            f'{_mono(store.path)}</div>'
+        )
+        parts.append("</div>")
+        return "\n".join(parts), total_text(result.total)
+
+    @staticmethod
+    def _entries(result: CreditsReadResult) -> str:
+        if not result.entries:
+            return '<p class="no-entries">No entries yet.</p>'
+        rows = [
+            f'<tr><td class="date">{_e(entry.date)}</td><td>{_e(entry.stage)}</td>'
+            f'<td class="num">{_e(f"{entry.credits:.2f}")}</td><td>{_e(entry.note)}</td></tr>'
+            for entry in CreditsStore.sorted_for_display(result.entries)
+        ]
+        return (
+            '<div class="table-wrap"><table class="data">\n'
+            '<thead><tr><th>Date</th><th>Stage</th><th class="num">Credits</th><th>Note</th></tr></thead>\n'
+            "<tbody>\n" + "\n".join(rows) + "\n</tbody>\n</table></div>"
+        )
 
     @staticmethod
     def _rmf(view: FleetView) -> str:
-        lines = ["<p>Open-RMF view: coming in phase 2</p>"]
+        lines = ["Live Open-RMF map, goals and robot edits are coming next."]
         if view.ros_label == "ROS 1":
-            lines.append("<p>Migrate this fleet to ROS 2 to use the Open-RMF view</p>")
-        return "\n".join(lines)
+            lines.append("Migrate this fleet to ROS 2 Jazzy first.")
+        return _empty_state("Open-RMF", *lines)
 
 
 __all__ = ["FleetView", "Pages", "build_fleet_view"]

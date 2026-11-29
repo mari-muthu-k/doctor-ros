@@ -93,7 +93,7 @@ class DashboardApp:
         return origin is None or origin in {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
 
     def _not_found(self) -> Response:
-        return dataclasses.replace(self.pages.render_not_found(), status=404)
+        return dataclasses.replace(self.pages.render_not_found(self), status=404)
 
     @staticmethod
     def _plain(status: int, text: str) -> Response:

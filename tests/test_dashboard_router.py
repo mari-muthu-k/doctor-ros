@@ -36,7 +36,7 @@ class FakePages:
         self.calls.append(("fleet", fleet.fleet_id))
         return Response(200, {"Content-Type": "text/html"}, b"fleet " + fleet.name.encode())
 
-    def render_not_found(self):
+    def render_not_found(self, app=None):
         self.calls.append("not_found")
         return Response(200, {"Content-Type": "text/html"}, b"not found")
 
