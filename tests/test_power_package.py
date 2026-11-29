@@ -134,6 +134,16 @@ def test_skills_have_valid_front_matter_and_document_all_tools():
     assert sorted(path.name for path in (ROOT / "skills").iterdir()) == sorted(SKILLS)
 
 
+def test_docs_name_the_patient_chart_and_keep_the_report():
+    _, skill = _front_matter(ROOT / "skills" / "migrate-fleet" / "SKILL.md")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "`migration/patient-chart.html`" in skill
+    assert "regenerated with every stage commit" in skill
+    assert "`migration/report.html` is regenerated with each stage commit" in skill
+    assert "`migration/patient-chart.html`" in readme
+    assert "`migration/report.html` is unchanged" in readme
+
+
 def test_steering_rules_are_included_and_cover_the_key_rules():
     meta, body = _front_matter(STEERING)
     assert meta == {"inclusion": "always"}

@@ -13,7 +13,8 @@
    and reports every remaining change as a TODO. `deploy` writes on-site rollout files
    (bridges, DDS and QoS settings, a one-robot-at-a-time rollout plan and a simulated fleet
    demo); `deploy --target aws` is not supported yet. Every stage regenerates
-   `migration/report.html`.
+   `migration/report.html`. Each stage also regenerates the patient chart,
+   `migration/patient-chart.html`; `migration/report.html` is unchanged.
 
    The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro.
 

@@ -48,6 +48,10 @@ def read_ros1_bridge_dockerfile() -> str:
     return read_bundled_resource("ros1-bridge.Dockerfile")
 
 
+def read_logo_svg() -> str:
+    return read_bundled_resource("doctor-ros-mark.svg")
+
+
 def read_demo_script(name: str) -> str:
     """Return a bundled fleet demo script (``demo_robot.py`` or ``demo_fleet_adapter.py``)."""
     if name not in ("demo_robot.py", "demo_fleet_adapter.py"):

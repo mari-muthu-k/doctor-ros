@@ -60,6 +60,7 @@ packages = ["src/doctor_ros"]
 "src/doctor_ros/data/jazzy-sim.Dockerfile" = "doctor_ros/data/jazzy-sim.Dockerfile"
 "src/doctor_ros/data/ros1_probe.py" = "doctor_ros/data/ros1_probe.py"
 "src/doctor_ros/data/ros2_probe.py" = "doctor_ros/data/ros2_probe.py"
+"src/doctor_ros/data/doctor-ros-mark.svg" = "doctor_ros/data/doctor-ros-mark.svg"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]

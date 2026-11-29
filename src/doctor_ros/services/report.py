@@ -22,6 +22,19 @@ REPORT_PATH = ArtifactPolicy.REPORT_PATH
 _UNREADABLE = "\x00"  # never parses as JSON or YAML, so the section shows as unreadable
 
 
+def read_artifact_text(filesystem: FileSystem, path: str) -> str | None:
+    """Return the file text, ``None`` when missing, or the unparsable sentinel when unreadable."""
+
+    try:
+        if not filesystem.is_file(path):
+            return None
+        return filesystem.read_bytes(path).decode("utf-8")
+    except UnicodeDecodeError:
+        return _UNREADABLE
+    except (OSError, ValueError):
+        return _UNREADABLE
+
+
 @dataclass(frozen=True)
 class ReportOutcome:
     path: str
@@ -45,14 +58,7 @@ class ReportRefresher:
         self.renderer = renderer or (lambda texts, stage, outcome: render(collect(texts, stage=stage, outcome=outcome)))
 
     def _text(self, path: str) -> str | None:
-        try:
-            if not self.filesystem.is_file(path):
-                return None
-            return self.filesystem.read_bytes(path).decode("utf-8")
-        except UnicodeDecodeError:
-            return _UNREADABLE
-        except (OSError, ValueError):
-            return _UNREADABLE
+        return read_artifact_text(self.filesystem, path)
 
     def _previous(self) -> bytes | None:
         try:
@@ -90,4 +96,4 @@ class ReportRefresher:
             pass
 
 
-__all__ = ["REPORT_PATH", "ReportOutcome", "ReportRefresher"]
+__all__ = ["REPORT_PATH", "ReportOutcome", "ReportRefresher", "read_artifact_text"]
