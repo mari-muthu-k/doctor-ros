@@ -8,6 +8,7 @@ import pytest
 
 from doctor_ros.domain.models import StageContext
 from doctor_ros.ports.filesystem import FileSystemAdapter
+from doctor_ros.services.chart import ChartRefresher
 from doctor_ros.services.report import REPORT_PATH, ReportRefresher
 from doctor_ros.services.staging import StageCommitter
 from doctor_ros.services.wiring import create_service_bundle
@@ -149,4 +150,5 @@ def test_production_services_share_one_committer_with_a_refresher(tmp_path):
     committers = {id(service.stage_committer) for service in bundle.values()}
     assert len(committers) == 1
     assert isinstance(bundle["deploy"].stage_committer.report_refresher, ReportRefresher)
+    assert isinstance(bundle["deploy"].stage_committer.chart_refresher, ChartRefresher)
     assert bundle["build"].migration_service.stage_committer is bundle["build"].stage_committer

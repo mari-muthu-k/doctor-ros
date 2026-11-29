@@ -105,11 +105,14 @@ class StageCommitter:
         policy: ArtifactPolicy | None = None,
         *,
         report_refresher: Any = None,
+        chart_refresher: Any = None,
     ):
         self.git = git
         self.policy = policy or ArtifactPolicy()
         # Optional: regenerates migration/report.html into each stage commit.
         self.report_refresher = report_refresher
+        # Optional: regenerates migration/patient-chart.html, isolated from the report.
+        self.chart_refresher = chart_refresher
 
     @staticmethod
     def _diagnostic(code: str, message: str, *, stage: str, **kwargs) -> Diagnostic:
@@ -242,20 +245,50 @@ class StageCommitter:
         self._validate_stage(stage)
         if outcome not in ("success", "failure", "incomplete"):
             raise ValueError(f"unsupported stage outcome: {outcome}")
-        if self.report_refresher is None or stage not in self.policy.REPORTED_STAGES:
+        if (
+            self.report_refresher is None and self.chart_refresher is None
+        ) or stage not in self.policy.REPORTED_STAGES:
             return self._commit(context, stage, outcome, artifacts, source_paths=source_paths)
 
         branch_result = self._ensure_migration_branch(context, stage)
         if branch_result is not None:
             return branch_result
-        try:
-            report = self.report_refresher.refresh(stage, outcome)
-        except Exception as exc:  # the report must never break a stage commit
-            report = None
-            report_data = {"path": self.policy.REPORT_PATH, "changed": False,
-                           "code": "report_refresh_failed", "cause": str(exc)}
-        paths = tuple(artifacts) + ((self.policy.REPORT_PATH,) if report is not None and report.changed else ())
+        report = None
+        report_data = None
+        if self.report_refresher is not None:
+            try:
+                report = self.report_refresher.refresh(stage, outcome)
+            except Exception as exc:  # the report must never break a stage commit
+                report = None
+                report_data = {"path": self.policy.REPORT_PATH, "changed": False,
+                               "code": "report_refresh_failed", "cause": str(exc)}
+
+        chart = None
+        chart_data = None
+        if self.chart_refresher is not None:
+            try:
+                chart = self.chart_refresher.refresh(stage, outcome)
+                if chart.failed:
+                    chart_data = chart.to_dict()
+                    chart = None
+            except Exception as exc:  # the chart must never break a stage commit
+                chart = None
+                chart_data = {"path": self.policy.CHART_PATH, "changed": False,
+                              "code": "chart_refresh_failed", "cause": str(exc)}
+
+        paths = (
+            tuple(artifacts)
+            + ((self.policy.REPORT_PATH,) if report is not None and report.changed else ())
+            + ((self.policy.CHART_PATH,) if chart is not None and chart.changed else ())
+        )
         result = self._commit(context, stage, outcome, paths, source_paths=source_paths)
+        if chart is not None:
+            if chart.changed and not result.committed:
+                self._restore_chart(chart)
+                chart_data = {**chart.to_dict(), "changed": False, "code": "chart_refresh_failed",
+                              "cause": "the stage commit failed; the previous chart was restored"}
+            else:
+                chart_data = chart.to_dict()
         if report is not None:
             if report.changed and not result.committed:
                 self.report_refresher.restore(report)
@@ -270,13 +303,30 @@ class StageCommitter:
                                    "cause": "the stage commit failed; the previous report was restored"}
             else:
                 report_data = report.to_dict()
+        data = dict(result.data)
+        if self.report_refresher is not None:
+            data["report"] = report_data
+        if self.chart_refresher is not None:
+            data["chart"] = chart_data
         return StageCommitResult(
             outcome=result.outcome,
             diagnostics=result.diagnostics,
             migration_branch=result.migration_branch,
             committed=result.committed,
-            data={**dict(result.data), "report": report_data},
+            data=data,
         )
+
+    def _restore_chart(self, chart: Any) -> None:
+        """Put the previous chart back and drop its staged entry; never raises."""
+
+        try:
+            self.chart_refresher.restore(chart)
+        except Exception:
+            pass
+        try:
+            self.git.unstage((self.policy.CHART_PATH,))
+        except Exception:
+            pass
 
     def _commit(
         self,

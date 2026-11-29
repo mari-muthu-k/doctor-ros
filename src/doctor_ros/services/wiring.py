@@ -10,6 +10,7 @@ from doctor_ros.ports.git import GitRepository
 from .analysis import AnalysisService
 from .build import BuildService
 from .deploy import DeployService
+from .chart import ChartRefresher
 from .fleet_config import FleetConfigService
 from .migration import MigrationService
 from .report import ReportRefresher
@@ -27,7 +28,11 @@ def create_service_bundle(git: GitRepository) -> dict[str, Any]:
     from doctor_ros.deploy.demo import demo_files
 
     filesystem = FileSystemAdapter(git.root)
-    committer = StageCommitter(git, report_refresher=ReportRefresher(filesystem))
+    committer = StageCommitter(
+        git,
+        report_refresher=ReportRefresher(filesystem),
+        chart_refresher=ChartRefresher(filesystem),
+    )
     return {
         "analysis": AnalysisService(git, filesystem, stage_committer=committer),
         "migration": MigrationService(git, filesystem, stage_committer=committer),

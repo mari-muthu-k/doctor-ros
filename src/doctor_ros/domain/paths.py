@@ -112,6 +112,7 @@ class ArtifactPolicy:
             }
         ),
         "report": frozenset({"migration/report.html"}),
+        "chart": frozenset({"migration/patient-chart.html"}),
     }
     # Verify also writes baseline and per-robot evidence below these directories.
     _VERIFY_PREFIXES: tuple[str, ...] = ("migration/baseline/", "migration/verification/")
@@ -122,6 +123,7 @@ class ArtifactPolicy:
     # The report step writes only this file; it travels in the commit of the
     # stage whose outcome it reports.
     REPORT_PATH = "migration/report.html"
+    CHART_PATH = "migration/patient-chart.html"
     REPORTED_STAGES = frozenset(("analyze", "migrate", "build", "verify", "fleet_config", "deploy"))
 
     def normalize(self, path: Path | str) -> str:
@@ -142,6 +144,8 @@ class ArtifactPolicy:
             return True
         if normalized == self.REPORT_PATH:
             return not source_path and (stage == "report" or stage in self.REPORTED_STAGES)
+        if normalized == self.CHART_PATH:
+            return not source_path and (stage == "chart" or stage in self.REPORTED_STAGES)
         if stage == "deploy":
             return not source_path and any(
                 normalized.startswith(prefix) and normalized != prefix.rstrip("/")
