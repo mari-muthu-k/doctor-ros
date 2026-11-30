@@ -4,7 +4,7 @@
     "doctor-ros": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["doctor-ros-mcp==0.2.0"]
+      "args": ["doctor-ros-mcp==1.0.0"]
     }
   }
 }
