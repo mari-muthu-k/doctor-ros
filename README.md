@@ -27,7 +27,7 @@ This repository is the Power. It follows the Agent Plugins format that Kiro Powe
 
 - `plugin.json`: the manifest and activation keywords
 - `mcp.json`: starts the MCP server with `uvx doctor-ros-mcp==<version>`
-- `skills/`: `migrate-fleet`, `fill-fleet-profile` and `roll-out-fleet`
+- `skills/`: `migrate-fleet`, `fill-fleet-profile`, `roll-out-fleet` and `open-dashboard`
 - `dev.kiro/steering/doctor-ros-rules.md`: the Doctor ROS rules
 - `dev.kiro/hooks/verify-self-repair.json`: the bounded verify self-repair hook
 - `assets/doctor-ros-mark.svg`: the Doctor ROS logo
@@ -67,6 +67,23 @@ To try unreleased code, point your own workspace MCP settings (not this reposito
 For the CLI, run it from the checkout with `uv run doctor-ros analyze <fleet folder>` (and `migrate`, `build`, `verify`, `fleet-config`, `deploy` the same way).
 
 The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.2.0` and is not changed by this. Installing the Power still starts the released server.
+
+## Dashboard
+
+The dashboard is a local web page that lists your fleets with their live status, shows each fleet's report and patient chart, and shows Kiro credits per fleet.
+
+In Kiro, say "open the doctor ros dashboard". The `open-dashboard` skill starts it in the background and gives you the link. To start it yourself, run this in the fleet folder:
+
+```text
+uvx --from doctor-ros-mcp doctor-ros start
+```
+
+Or install it once with `uv tool install doctor-ros-mcp` and then run `doctor-ros start`.
+
+- `-r <folder>` serves another folder. Fleets are found up to two levels down.
+- `--port <port>` changes the port (default 8765).
+- It listens only on `127.0.0.1` and is read-only: it changes nothing in your repository.
+- It needs a release of `doctor-ros-mcp` that includes the dashboard. With an older release, `start` is an invalid choice.
 
 ## Fleets in a subfolder
 
