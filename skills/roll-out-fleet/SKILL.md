@@ -37,7 +37,7 @@ Call `deploy` with `target: site`. If it reports `fleet_config_stale` or `fleet_
 
 ### 2. Review the plan with the user
 
-Walk through `rollout.md`: the gates, step 1, its health checks and its rollback. Point out the unsupported bridge entries (actions such as `move_base`, and types without a ROS 2 mapping) and the topics that are renamed at the switch. ROS 2 Jazzy runs on Ubuntu 24.04, which has no ROS 1, so the bridge host needs a source-built ros1_bridge.
+Read `rollout.md` and give at most 5 bullets: the robot in step 1, its health checks, its rollback, the unsupported bridge entries (actions such as `move_base`, and types without a ROS 2 mapping) and the topics renamed at the switch. Add one line that the bridge host needs a source-built ros1_bridge. Point to `rollout.md` for the rest.
 
 ### 3. Switch exactly one robot
 
@@ -50,6 +50,14 @@ After the health window passes, set the robot's `navigation_stack` to `ros2_nav2
 ### 5. Optional: the simulated fleet demo
 
 `migration/deploy/demo/phases.json` lists the compose profiles of each phase: phase 0 is the current fleet, and each next phase switches one robot. Doctor ROS runs the demo only in its opt-in test (`uv run pytest -m fleet_demo`), which needs Docker or Podman with compose.
+
+## Talking to the user
+
+Follow "Talking to the user" in `dev.kiro/steering/doctor-ros-rules.md`: outcome in one line, at most 5 bullets, one question only when blocked. Example question:
+
+```text
+Which robot goes first? robot_2 (recommended: lowest risk, no bridge-only topics) or robot_1 (runs the busiest lanes)?
+```
 
 ## Troubleshooting
 

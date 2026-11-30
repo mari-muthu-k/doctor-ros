@@ -39,3 +39,12 @@ Use the same version pin as `mcp.json`. If the workspace MCP settings run Doctor
 ### 4. Reply
 
 Give the link and one line on how to stop it: ask Kiro to stop the dashboard, which stops the background process.
+
+## Talking to the user
+
+Follow "Talking to the user" in `dev.kiro/steering/doctor-ros-rules.md`: short, no recap. Example reply:
+
+```text
+Dashboard: http://127.0.0.1:8765/
+To stop it, ask me to stop the dashboard.
+```
