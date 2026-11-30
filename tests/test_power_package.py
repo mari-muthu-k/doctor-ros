@@ -152,6 +152,14 @@ def test_docs_name_the_patient_chart_and_keep_the_report():
     assert "`migration/report.html` is unchanged" in readme
 
 
+def test_every_skill_and_the_steering_file_have_the_talking_section():
+    assert "\n## Talking to the user\n" in STEERING.read_text(encoding="utf-8")
+    for name in SKILLS:
+        _, body = _front_matter(ROOT / "skills" / name / "SKILL.md")
+        assert "\n## Talking to the user\n" in body, name
+        assert "doctor-ros-rules.md" in body, name
+
+
 def test_steering_rules_are_included_and_cover_the_key_rules():
     meta, body = _front_matter(STEERING)
     assert meta == {"inclusion": "always"}

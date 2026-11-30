@@ -140,6 +140,8 @@ def test_stdio_handshake_and_tool_listing_have_no_stdout_logs(tmp_path: Path):
     responses = [json.loads(line) for line in completed.stdout.splitlines()]
     assert responses[0]["result"]["capabilities"] == {"tools": {}}
     assert [tool["name"] for tool in responses[1]["result"]["tools"]] == list(TOOL_NAMES)
+    instructions = responses[0]["result"]["instructions"]
+    assert "short and precise" in instructions and "one question at a time" in instructions
 
 
 @pytest.mark.skipif(shutil.which("uvx") is None, reason="uvx is required for installed-package smoke test")
