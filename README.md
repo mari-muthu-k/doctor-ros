@@ -15,6 +15,8 @@
    demo); `deploy --target aws` is not supported yet. Every stage regenerates
    `migration/report.html`. Each stage also regenerates the patient chart,
    `migration/patient-chart.html`; `migration/report.html` is unchanged.
+   `doctor-ros start` opens a local dashboard with the fleets, live status, report,
+   patient chart and Kiro credits.
 
    The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro.
 
@@ -27,7 +29,7 @@ This repository is the Power. It follows the Agent Plugins format that Kiro Powe
 
 - `plugin.json`: the manifest and activation keywords
 - `mcp.json`: starts the MCP server with `uvx doctor-ros-mcp==<version>`
-- `skills/`: `migrate-fleet`, `fill-fleet-profile` and `roll-out-fleet`
+- `skills/`: `migrate-fleet`, `fill-fleet-profile`, `roll-out-fleet` and `open-dashboard`
 - `dev.kiro/steering/doctor-ros-rules.md`: the Doctor ROS rules
 - `dev.kiro/hooks/verify-self-repair.json`: the bounded verify self-repair hook
 - `assets/doctor-ros-mark.svg`: the Doctor ROS logo
@@ -36,9 +38,16 @@ In Kiro, open the Powers panel, choose **Add Custom Power**, then **Import power
 
 The Kiro docs do not yet describe how a Power ships steering files or hooks. If the Agent Hooks panel does not list "Doctor ROS verify self-repair" after you install the Power, copy `dev.kiro/hooks/verify-self-repair.json` into your workspace's `.kiro/hooks/` folder. If the rules are not applied, copy `dev.kiro/steering/doctor-ros-rules.md` into `.kiro/steering/`. The same rules are also in the `migrate-fleet` skill.
 
+With this Power, Kiro keeps its messages short: results in one line plus a few bullets, and one precise question when it needs a decision.
+The rule is in the steering file, in every skill and in the MCP server's `initialize` instructions.
+
 ## Example fleets
 
 Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). It is included here as a git submodule at `examples/`. The first fleet is `my_hospital_fleet`: three service robots in the AWS RoboMaker hospital world, using Gazebo and move_base.
+
+The second fleet is `hospital_fleets`: three carts in the same hospital world that share one narrow corridor, where only one robot fits at a time. It runs on plain ROS 1 with no traffic control, so the carts deadlock. A `corridor_watch` node logs deadlocks, collisions and aborted goals. It is the "before" for the Open-RMF traffic demo. It lives in the example-fleets repository, and the `examples/` submodule pin can lag behind it.
+
+The dashboard tests read fleets from `examples/` or from the folder in `DOCTOR_ROS_EXAMPLE_FLEETS`, and skip when neither is there.
 
 Clone with the submodule, or fetch it into an existing checkout:
 
@@ -68,6 +77,40 @@ For the CLI, run it from the checkout with `uv run doctor-ros analyze <fleet fol
 
 The `mcp.json` shipped with the Power pins `doctor-ros-mcp==0.2.0` and is not changed by this. Installing the Power still starts the released server.
 
+## Dashboard
+
+The dashboard is a local web page that lists your fleets with their live status, shows each fleet's report and patient chart, and shows Kiro credits per fleet.
+
+In Kiro, say "open the doctor ros dashboard". The `open-dashboard` skill starts it in the background and gives you the link. To start it yourself, run this in the fleet folder:
+
+```text
+uvx --from doctor-ros-mcp doctor-ros start
+```
+
+Or install it once with `uv tool install doctor-ros-mcp` and then run `doctor-ros start`.
+
+- `-r <folder>` serves another folder. Fleets are found up to two levels down.
+- `--port <port>` changes the port (default 8765).
+- It listens only on `127.0.0.1` and is read-only: it changes nothing in your repository.
+- It needs a release of `doctor-ros-mcp` that includes the dashboard. With an older release, `start` is an invalid choice.
+
+What it shows:
+
+- **Fleets:** every fleet under the folder, with its stack (ROS 2 once the migration branch has a `migrate: success` commit, otherwise ROS 1), its live status, and the robots running according to `docker compose ps` (unknown when Docker is not reachable).
+- **Fleet page tabs:**
+  - Report and Patient chart: read from the migration branch with git (no checkout) and shown in a sandboxed frame.
+  - Kiro credits: see below.
+  - Open-RMF: the live map, goals and robot edits come in the next phase.
+- **Kiro credits:** kept per fleet in `.git/doctor-ros/fleets/<fleet>-<id>/credits.yaml` (`.git/doctor-ros/credits.yaml` when the fleet is the repository root). The file is outside the working tree, so it is never committed. The first time you open the fleet page, Doctor ROS creates it with a commented template. Add one entry per stage:
+
+```yaml
+entries:
+  - date: "2024-01-15"
+    stage: "analyze"
+    credits: 12.50
+    note: "initial scan"
+```
+
 ## Fleets in a subfolder
 
 A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/my_hospital_fleet`. Doctor ROS then asks for confirmation before it changes anything:
@@ -85,7 +128,7 @@ Details:
 
 ## Release process
 
-The authoritative version is `src/doctor_ros/__about__.py` (`__version__`). Hatchling reads that value for both distributions. Update it before a release, run the checks below, and create a tag whose name is `v<version>`.
+The authoritative version is `src/doctor_ros/__about__.py` (`__version__`). Hatchling reads that value for both distributions. Update it before a release. `plugin.json` (`version`), the `doctor-ros-mcp==<version>` pin in `mcp.json` and the `uvx --from doctor-ros-mcp==<version>` command in `skills/open-dashboard/SKILL.md` must carry the same version, and `tests/test_power_package.py` fails if any of them differs from `__about__.py`. The `version` in each skill's front matter is not checked, so update it by hand. Run the checks below, and create a tag whose name is `v<version>`.
 
 Run the release checks from a clean checkout:
 

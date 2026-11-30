@@ -51,11 +51,17 @@ def test_project_metadata_has_authoritative_version_and_exact_entry_points():
     assert project["dependencies"] == EXPECTED_DEPENDENCIES
     assert metadata["tool"]["hatch"]["version"]["path"] == "src/doctor_ros/__about__.py"
     assert metadata["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"] == {
-        f"src/doctor_ros/data/{name}": f"doctor_ros/data/{name}"
-        for name in (
-            "jazzy.Dockerfile", "noetic.Dockerfile", "jazzy-sim.Dockerfile", "ros1_probe.py", "ros2_probe.py",
-            "doctor-ros-mark.svg",
-        )
+        **{
+            f"src/doctor_ros/data/{name}": f"doctor_ros/data/{name}"
+            for name in (
+                "jazzy.Dockerfile", "noetic.Dockerfile", "jazzy-sim.Dockerfile", "ros1_probe.py", "ros2_probe.py",
+                "doctor-ros-mark.svg",
+            )
+        },
+        **{
+            f"src/doctor_ros/web/{name}": f"doctor_ros/web/{name}"
+            for name in ("app.css", "base.html", "dashboard.html", "fleet.html")
+        },
     }
 
 

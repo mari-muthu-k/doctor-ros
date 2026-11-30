@@ -1,0 +1,42 @@
+<nav class="crumbs" aria-label="Breadcrumb">
+<a href="/">Fleets</a>
+<span aria-hidden="true">/</span>
+<span aria-current="page">{{name}}</span>
+</nav>
+<header class="page-head">
+<div class="title-row">
+<h1>{{name}}</h1>
+{{pill}}
+{{status}}
+</div>
+<p class="meta">{{meta}}</p>
+</header>
+<section class="panel facts" aria-label="Fleet facts">
+{{facts}}
+</section>
+<div class="tabs">
+<input class="tab-radio" type="radio" name="tab" id="tab-report" checked>
+<input class="tab-radio" type="radio" name="tab" id="tab-chart">
+<input class="tab-radio" type="radio" name="tab" id="tab-credits">
+<input class="tab-radio" type="radio" name="tab" id="tab-rmf">
+<div class="tab-list">
+<label for="tab-report">Report</label>
+<label for="tab-chart">Patient chart</label>
+<label for="tab-credits">Kiro credits</label>
+<label for="tab-rmf">Open-RMF</label>
+</div>
+<div class="tab-panels">
+<section class="tab-panel" id="panel-report" aria-label="Report">
+{{report}}
+</section>
+<section class="tab-panel" id="panel-chart" aria-label="Patient chart">
+{{chart}}
+</section>
+<section class="tab-panel" id="panel-credits" aria-label="Kiro credits">
+{{credits}}
+</section>
+<section class="tab-panel" id="panel-rmf" aria-label="Open-RMF">
+{{rmf}}
+</section>
+</div>
+</div>

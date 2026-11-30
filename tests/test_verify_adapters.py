@@ -134,7 +134,7 @@ def test_exit_code_and_failure_details(tmp_path, capsys, outcome, verdict, code)
 def test_no_separate_baseline_command_or_tool_and_surfaces_are_unchanged():
     assert COMMANDS == ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
     assert TOOL_NAMES == ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-    assert tuple(build_parser()._subparsers._group_actions[0].choices) == COMMANDS
+    assert tuple(build_parser()._subparsers._group_actions[0].choices) == (*COMMANDS, "start")
     tools = {tool["name"]: tool for tool in MCPServer().list_tools()}
     assert list(tools) == list(TOOL_NAMES)
     properties = tools["verify"]["inputSchema"]["properties"]

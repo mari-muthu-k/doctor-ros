@@ -38,11 +38,11 @@ The CLI runs the mechanical steps and checks anywhere. The full migration needs 
 
 ### 1. Analyze
 
-Call `analyze`. If the branch `ros2-jazzy` exists and Doctor ROS did not create it, ask the user for another name and pass it as `branch`. Read `migration/analysis.md` and tell the user what was found, including robots, topology and unresolved items.
+Call `analyze`. If the branch `ros2-jazzy` exists and Doctor ROS did not create it, ask the user for another name and pass it as `branch`. Read `migration/analysis.md` and give a short summary: robot count, topology, unresolved items.
 
 ### 2. Migrate and resolve TODO markers
 
-Call `migrate`. Read `migration/changes.md`. Resolve each TODO marker in the migrated source on the migration branch, one at a time, and explain each change. Never edit files on the source branch.
+Call `migrate`. Read `migration/changes.md`. Resolve each TODO marker in the migrated source on the migration branch, one at a time, and state each change in one line. Never edit files on the source branch.
 
 ### 3. Build
 
@@ -66,6 +66,17 @@ Follow the `fill-fleet-profile` skill to fill `migration/fleet/fleet-profile.yam
 ### 6. Deploy and roll out
 
 Follow the `roll-out-fleet` skill.
+
+## Talking to the user
+
+Follow "Talking to the user" in `dev.kiro/steering/doctor-ros-rules.md`: outcome in one line, at most 5 bullets, no recap, no raw tool JSON. Example result reply:
+
+```text
+build: 2 of 3 robots pass, nav_pkg fails
+- nav_pkg: src/nav_pkg/src/planner.cpp:42, missing include
+- Next: fix it and rebuild
+- Log: migration/logs/build.json
+```
 
 ## Install the hook
 

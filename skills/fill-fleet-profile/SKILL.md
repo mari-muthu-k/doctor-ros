@@ -53,7 +53,15 @@ Put each rule you cannot map to a schema field under `unsupported_rules` with `a
 
 ### 5. Run fleet_config
 
-Call `fleet_config` with `config_paths`. Fix what it reports: provenance errors, missing waypoints or chargers, disconnected graphs, unreachable chargers, lanes through walls and unsupported task types. Read `migration/fleet/assumptions.md` with the user.
+Call `fleet_config` with `config_paths`. Fix what it reports: provenance errors, missing waypoints or chargers, disconnected graphs, unreachable chargers, lanes through walls and unsupported task types. Read `migration/fleet/assumptions.md` and list only the assumptions the user must confirm.
+
+## Talking to the user
+
+Follow "Talking to the user" in `dev.kiro/steering/doctor-ros-rules.md`: outcome in one line, at most 5 bullets, one question only when blocked. Example question:
+
+```text
+Where is the charger for robot_2? Give the waypoint name from your map, or I leave it unset and fleet_config reports it.
+```
 
 ## Best Practices
 

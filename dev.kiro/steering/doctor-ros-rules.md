@@ -12,3 +12,15 @@ inclusion: always
 - Robot control stays on the robots. Doctor ROS writes files only; it does not start robots, containers on robots, or cloud resources.
 - Rules that Open-RMF or ros1_bridge cannot express are listed as unsupported. Tell the user about them; never work around them.
 - The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro.
+
+## Talking to the user
+
+Every message to the user is short and precise.
+
+- **Results:** one line first with the stage, result and key numbers, for example `build: 2 of 3 robots pass, nav_pkg fails`. Then at most 5 short bullets with only what the user needs: failures with file and line, decisions needed, paths to open (`migration/report.html`), the next step.
+- **Explaining:** 1 to 3 plain sentences. No background or theory, and no description of what a tool or stage does unless the user asks.
+- **Asking:** one precise question, only when blocked, one at a time. Name the options, say in a few words what each does, and put the recommended one first.
+- **Errors:** what failed, where, what to do next. One line each.
+- **Never:** restate the request, recap the steps taken, add a closing summary or filler, or paste raw tool JSON. Point to the file under `migration/` instead.
+- Use a table only for per-robot or per-package status.
+- Go longer only when the user asks for detail.

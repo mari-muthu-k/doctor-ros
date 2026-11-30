@@ -50,7 +50,7 @@ def _services(result: ServiceResult | None = None):
 
 def test_parser_exposes_exactly_six_commands_and_stable_options():
     parser = build_parser()
-    assert tuple(parser._subparsers._group_actions[0].choices) == COMMANDS
+    assert tuple(parser._subparsers._group_actions[0].choices) == (*COMMANDS, "start")
     parsed = parser.parse_args([
         "analyze", "--repository", "repo", "--branch", "alternate",
         "--state", "state.yaml", "--json", "--robot-id", "robot-1",

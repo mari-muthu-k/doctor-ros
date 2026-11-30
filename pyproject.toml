@@ -61,6 +61,10 @@ packages = ["src/doctor_ros"]
 "src/doctor_ros/data/ros1_probe.py" = "doctor_ros/data/ros1_probe.py"
 "src/doctor_ros/data/ros2_probe.py" = "doctor_ros/data/ros2_probe.py"
 "src/doctor_ros/data/doctor-ros-mark.svg" = "doctor_ros/data/doctor-ros-mark.svg"
+"src/doctor_ros/web/app.css" = "doctor_ros/web/app.css"
+"src/doctor_ros/web/base.html" = "doctor_ros/web/base.html"
+"src/doctor_ros/web/dashboard.html" = "doctor_ros/web/dashboard.html"
+"src/doctor_ros/web/fleet.html" = "doctor_ros/web/fleet.html"
 
 [tool.hatch.build.targets.sdist]
 include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
