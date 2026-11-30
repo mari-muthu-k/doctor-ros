@@ -43,6 +43,16 @@ from doctor_ros.services.wiring import create_service_bundle
 
 TOOL_NAMES = ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
 
+INSTRUCTIONS = (
+    "Keep every message to the user short and precise. "
+    "Report results as one line (stage, result, key numbers) plus at most 5 short bullets "
+    "(failures with file and line, decisions needed, paths to open, next step), "
+    "explain in 1 to 3 plain sentences, and report errors as what failed, where and what to do next. "
+    "Ask only when blocked, one question at a time with the recommended option first, "
+    "and never restate the request, recap steps, add a closing summary or paste raw tool JSON "
+    "(point to the file under migration/ instead)."
+)
+
 
 @dataclass
 class ServiceContainer:
@@ -517,6 +527,7 @@ class MCPServer:
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "doctor-ros-mcp", "version": __version__},
+                    "instructions": INSTRUCTIONS,
                 }
             elif method == "ping":
                 result = {}
