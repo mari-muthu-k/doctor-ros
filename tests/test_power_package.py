@@ -20,7 +20,7 @@ from fakes.workspace import LEVELS, observed_graph, passing_observation, samples
 
 ROOT = Path(__file__).parents[1]
 SCHEMAS = Path(__file__).parent / "fixtures" / "power"
-SKILLS = ("migrate-fleet", "fill-fleet-profile", "roll-out-fleet")
+SKILLS = ("migrate-fleet", "fill-fleet-profile", "roll-out-fleet", "open-dashboard")
 HOOK = ROOT / "dev.kiro/hooks/verify-self-repair.json"
 STEERING = ROOT / "dev.kiro/steering/doctor-ros-rules.md"
 CLI_SENTENCE = "The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro."
@@ -125,13 +125,21 @@ def test_skills_have_valid_front_matter_and_document_all_tools():
         assert meta["name"] == name
         description = meta["description"]
         assert len(description) <= 1024 and description.split()[0][0].isupper()
-        assert description.split()[0] in {"Migrate", "Fill", "Plan"} and "Use when" in description
+        assert description.split()[0] in {"Migrate", "Fill", "Plan", "Open"} and "Use when" in description
         bodies.append(body)
     text = "\n".join(bodies)
     for tool in TOOL_NAMES:
         assert f"`{tool}`" in text, tool
     assert CLI_SENTENCE in text and CLI_SENTENCE in (ROOT / "README.md").read_text(encoding="utf-8")
     assert sorted(path.name for path in (ROOT / "skills").iterdir()) == sorted(SKILLS)
+
+
+def test_open_dashboard_skill_runs_the_pinned_dashboard_command():
+    _, body = _front_matter(ROOT / "skills" / "open-dashboard" / "SKILL.md")
+    assert f"uvx --from doctor-ros-mcp=={__version__} doctor-ros start" in body
+    config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
+    [server] = config["mcpServers"].values()
+    assert f"doctor-ros-mcp=={__version__}" in server["args"]
 
 
 def test_docs_name_the_patient_chart_and_keep_the_report():
