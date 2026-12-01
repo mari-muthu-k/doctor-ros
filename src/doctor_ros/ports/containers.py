@@ -6,7 +6,7 @@ import hashlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ContextManager, Iterator, Literal, Mapping, Protocol, Sequence
+from typing import Callable, ContextManager, Iterator, Literal, Mapping, Protocol, Sequence
 
 from .process import ProcessResult, ProcessRunner
 from doctor_ros.domain.models import WorkspaceLayout
@@ -65,7 +65,41 @@ class ContainerRuntime(Protocol):
         workspace_mount: Path | None = None,
         output_mode: Literal["external_volume", "gitignored_paths"] = "external_volume",
         timeout: float | None = None,
+        resolve_gate: Callable[[ProcessResult], bool] | None = None,
     ) -> tuple[ProcessResult, ProcessResult]: ...
+
+
+ROSDEP_RESOLVE_BODY = (
+    'keys_file=$(mktemp); '
+    'rosdep keys --from-paths src --ignore-src > "$keys_file"; resolve_rc=$?; '
+    'if [ "$resolve_rc" -ne 0 ]; then :; '
+    'elif [ -s "$keys_file" ]; then '
+    # Keys are untrusted workspace data: they are read from a file, one per
+    # line, and handed to rosdep as argv by xargs, never parsed by the shell.
+    # -r skips the call for an empty list, "--" stops a key such as "-h" from
+    # being read as an option.
+    "xargs -r -d '\\n' rosdep resolve -- < \"$keys_file\"; resolve_rc=$?; "
+    'fi; '
+    'rm -f "$keys_file"; '
+    'echo "rosdep_resolve_exit=$resolve_rc"'
+)
+ROSDEP_RESOLVE_COMMAND = "source /opt/ros/jazzy/setup.bash; " + ROSDEP_RESOLVE_BODY
+
+
+class BuildRun(tuple):
+    """``(rosdep, colcon)`` pair that also carries the upfront resolve step.
+
+    ``resolve`` is the ProcessResult of the ``rosdep keys`` + ``rosdep
+    resolve`` step (stdout and stderr kept apart; the last stdout line is
+    ``rosdep_resolve_exit=<n>``), or ``None`` when the runtime has no such step.
+    """
+
+    resolve: ProcessResult | None
+
+    def __new__(cls, rosdep: ProcessResult, colcon: ProcessResult, resolve: ProcessResult | None = None):
+        instance = super().__new__(cls, (rosdep, colcon))
+        instance.resolve = resolve
+        return instance
 
 
 class _CliContainerRuntime:
@@ -190,8 +224,12 @@ class _CliContainerRuntime:
         workspace_mount: Path | None = None,
         output_mode: Literal["external_volume", "gitignored_paths"] = "external_volume",
         timeout: float | None = None,
+        resolve_gate: Callable[[ProcessResult], bool] | None = None,
     ) -> tuple[ProcessResult, ProcessResult]:
         """Run rosdep then colcon inside one container.
+
+        ``resolve_gate`` receives the resolve step result; when it returns
+        False, ``rosdep install`` and ``colcon build`` are not executed.
 
         The packages ``rosdep install`` adds must still exist when ``colcon
         build`` runs, so both steps execute in the same long-lived container,
@@ -210,24 +248,32 @@ class _CliContainerRuntime:
                 f"build container could not be started: {started.stderr.strip() or started.stdout.strip() or 'no container id returned'}"
             )
         try:
+            resolve = self._exec(container, ROSDEP_RESOLVE_COMMAND, timeout=timeout)
+            if resolve_gate is not None and not resolve_gate(resolve):
+                skipped = "skipped because rosdep keys are missing"
+                return BuildRun(
+                    ProcessResult(executable=self.name, argv=(), stderr=f"rosdep install {skipped}", exit_code=None),
+                    ProcessResult(executable=self.name, argv=(), stderr=f"colcon {skipped}", exit_code=None),
+                    resolve,
+                )
             rosdep = self._exec(
                 container,
                 "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y",
                 timeout=timeout,
             )
             if not rosdep.succeeded:
-                return rosdep, ProcessResult(
+                return BuildRun(rosdep, ProcessResult(
                     executable=self.name,
                     argv=(),
                     stderr="colcon skipped because rosdep failed",
                     exit_code=None,
-                )
+                ), resolve)
             colcon = self._exec(
                 container,
                 "source /opt/ros/jazzy/setup.bash && colcon build",
                 timeout=timeout,
             )
-            return rosdep, colcon
+            return BuildRun(rosdep, colcon, resolve)
         finally:
             self._run(("rm", "--force", container), timeout=60)
 
@@ -261,6 +307,8 @@ PodmanContainerRuntime = PodmanRuntime
 
 
 __all__ = [
+    "BuildRun",
+    "ROSDEP_RESOLVE_COMMAND",
     "ContainerRuntime",
     "ContainerSession",
     "ContainerStartError",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
@@ -19,6 +18,7 @@ from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
+from .repository import manifest_package_name
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
 
@@ -118,13 +118,7 @@ class MigrationService:
             try:
                 root = PurePosixPath(manifest).parent.as_posix()
                 source = self.filesystem.read_text(manifest)
-                xml_root = ET.fromstring(source)
-                name = next((
-                    (child.text or "").strip()
-                    for child in xml_root
-                    if child.tag.rsplit("}", 1)[-1] == "name" and (child.text or "").strip()
-                ), PurePosixPath(root).name)
-                package_roots[root] = name
+                package_roots[root] = manifest_package_name(source, PurePosixPath(root).name)
             except Exception:
                 package_roots[PurePosixPath(manifest).parent.as_posix()] = PurePosixPath(manifest).parent.name
 

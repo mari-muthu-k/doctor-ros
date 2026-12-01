@@ -109,11 +109,54 @@ def test_plugin_json_conforms_to_agent_plugins_1_0_0():
 def test_mcp_json_runs_the_pinned_server_with_uvx():
     assert _validate(ROOT / "mcp.json", "mcp.schema.json") == []
     config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
-    [server] = config["mcpServers"].values()
+    server = config["mcpServers"]["doctor-ros"]
     assert server == {"type": "stdio", "command": "uvx", "args": [f"doctor-ros-mcp=={__version__}"]}
     assert " " not in server["command"]
     for field in ("env", "disabled", "autoApprove", "disabledTools"):
         assert field not in server
+
+
+def test_mcp_json_declares_exactly_doctor_ros_and_context7():
+    config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
+    assert set(config["mcpServers"]) == {"doctor-ros", "context7"}
+    assert len(config["mcpServers"]) == 2
+
+
+def test_readme_documents_snapshot_and_offline_guarantee():
+    from doctor_ros.resources import load_jazzy_snapshot
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "\n## Jazzy dependency snapshot\n" in readme
+    assert "`ros/rosdistro` jazzy release file and the noble rosdep keys" in readme
+    date = load_jazzy_snapshot().snapshot_date
+    assert f"The Snapshot Date is {date}." in readme
+    assert "uv run python dev/generate_jazzy_snapshot.py" in readme
+    assert 'a "jazzy dependencies" table' in readme
+    assert "rename table" in readme and "TODO marker" in readme
+    assert "lists all missing rosdep keys at once" in readme
+    assert "`analyze`, `migrate` and `build` stay deterministic and offline" in readme
+    assert "they never call Context7" in readme
+    assert "\n## Context7 documentation lookups\n" in readme
+
+
+def test_readme_has_context7_section_with_key_steps_and_rate_limit_pointer():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "\n## Context7 documentation lookups\n" in readme
+    assert readme.index("\n## Dashboard\n") < readme.index("\n## Context7 documentation lookups\n")
+    assert "If Context7 reports a rate limit, add your own API key as described below." in readme
+    assert "To add an API key:" in readme
+    assert '"Authorization": "Bearer <your key>"' in readme
+    assert "The key is never stored in this repository." in readme
+
+
+def test_context7_entry_is_keyless_streamable_http():
+    config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
+    assert config["mcpServers"]["context7"] == {
+        "type": "streamable-http",
+        "url": "https://mcp.context7.com/mcp",
+    }
+    assert "headers" not in config["mcpServers"]["context7"]
+    assert _validate(ROOT / "mcp.json", "mcp.schema.json") == []
 
 
 # -- skills, steering and hook -----------------------------------------------------------------
@@ -138,7 +181,7 @@ def test_open_dashboard_skill_runs_the_pinned_dashboard_command():
     _, body = _front_matter(ROOT / "skills" / "open-dashboard" / "SKILL.md")
     assert f"uvx --from doctor-ros-mcp=={__version__} doctor-ros start" in body
     config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
-    [server] = config["mcpServers"].values()
+    server = config["mcpServers"]["doctor-ros"]
     assert f"doctor-ros-mcp=={__version__}" in server["args"]
 
 
@@ -158,6 +201,71 @@ def test_every_skill_and_the_steering_file_have_the_talking_section():
         _, body = _front_matter(ROOT / "skills" / name / "SKILL.md")
         assert "\n## Talking to the user\n" in body, name
         assert "doctor-ros-rules.md" in body, name
+
+
+CONTEXT7_HEADING = "\n## Documentation lookups (Context7)\n"
+LIBRARY_IDS = ("/ros2/ros2_documentation", "/ros-navigation/docs.nav2.org", "/gazebosim/docs",
+               "/ros-controls/ros2_control")
+CONTEXT7_FILES = {"steering": STEERING,
+                  **{name: ROOT / "skills" / name / "SKILL.md"
+                     for name in ("migrate-fleet", "fill-fleet-profile", "roll-out-fleet")}}
+AGENT_ONLY = "Only the Agent uses Context7, never `analyze`, `migrate` or `build`, in the CLI or the MCP server."
+NOT_ON_CONTEXT7 = "Docs for Open-RMF and `ros1_bridge` are not on Context7 (no library ID is listed)."
+
+
+def _context7_section(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    assert CONTEXT7_HEADING in text, path
+    section = text.split(CONTEXT7_HEADING, 1)[1]
+    return section.split("\n## ", 1)[0]
+
+
+@pytest.mark.parametrize("name", CONTEXT7_FILES)
+def test_context7_section_has_ids_jazzy_and_the_unavailable_rules(name):
+    section = _context7_section(CONTEXT7_FILES[name])
+    for library_id in LIBRARY_IDS:
+        assert f"`{library_id}`" in section, library_id
+    assert "jazzy" in section
+    assert "If there is no result or Context7 is unreachable, make no edit, leave the TODO marker, " \
+           "and say so in one line naming the item." in section
+
+
+@pytest.mark.parametrize("name", CONTEXT7_FILES)
+def test_context7_section_follows_the_reporting_limits(name):
+    section = _context7_section(CONTEXT7_FILES[name])
+    assert "Report each result in one line, at most 5 bullets" in section
+    assert "no raw tool JSON" in section
+    bullets = [line for line in section.splitlines() if re.match(r"\s*[-*] ", line)]
+    assert len(bullets) <= 5
+    assert "```" not in section and not re.search(r'^\s*[{\[]', section, re.MULTILINE)
+
+
+def test_open_dashboard_skill_has_no_context7_text():
+    body = (ROOT / "skills" / "open-dashboard" / "SKILL.md").read_text(encoding="utf-8")
+    assert "context7" not in body.lower()
+
+
+def test_agent_only_sentence_is_in_migrate_fleet():
+    assert AGENT_ONLY in _context7_section(CONTEXT7_FILES["migrate-fleet"])
+
+
+@pytest.mark.parametrize("name", ("fill-fleet-profile", "roll-out-fleet"))
+def test_open_rmf_and_ros1_bridge_are_marked_as_not_on_context7(name):
+    assert NOT_ON_CONTEXT7 in _context7_section(CONTEXT7_FILES[name])
+
+
+def test_no_library_id_exists_for_open_rmf_or_ros1_bridge():
+    files = [STEERING, ROOT / "mcp.json", *[ROOT / "skills" / n / "SKILL.md" for n in SKILLS]]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        ids = re.findall(r"`?(/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`?", _context7_ids_text(text))
+        for library_id in ids:
+            assert not re.search(r"rmf|bridge", library_id, re.IGNORECASE), (path, library_id)
+
+
+def _context7_ids_text(text: str) -> str:
+    """Only the library ID table cells, so that other paths in the files are not matched."""
+    return "\n".join(line for line in text.splitlines() if re.match(r"\|\s*[^|]+\|\s*`/[^`]+`\s*\|", line))
 
 
 def test_steering_rules_are_included_and_cover_the_key_rules():

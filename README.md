@@ -111,6 +111,39 @@ entries:
     note: "initial scan"
 ```
 
+## Context7 documentation lookups
+
+Kiro reads current ROS 2, Nav2, Gazebo with `ros_gz`, and `ros2_control` documentation through the `context7` MCP server in `mcp.json`. It does this before it resolves a migration TODO marker or replaces a package. Only Kiro uses Context7. `analyze`, `migrate` and `build` never call it.
+
+Context7 works without an account or a key. If Context7 reports a rate limit, add your own API key as described below.
+
+To add an API key:
+
+1. Get a key at https://context7.com.
+2. Open your own MCP settings in Kiro (not this repository's `mcp.json`).
+3. Add a `headers` entry to the `context7` server: `"Authorization": "Bearer <your key>"`.
+4. Save the settings and reconnect the server.
+
+The key is never stored in this repository.
+
+## Jazzy dependency snapshot
+
+Doctor ROS ships a Jazzy snapshot: the list of packages in the `ros/rosdistro` jazzy release file and the noble rosdep keys. It is package data in `src/doctor_ros/data/jazzy-snapshot.json`, so it works without a network. The Snapshot Date is 2026-11-30.
+
+To refresh it, run this in a checkout (it needs a network):
+
+```text
+uv run python dev/generate_jazzy_snapshot.py
+```
+
+What uses it:
+
+- **analyze** adds a "jazzy dependencies" table to `migration/analysis.md` and `migration/analysis.json`. Each dependency is `workspace`, `renamed`, `on jazzy`, `system key` or `not on jazzy`, with the Snapshot Date and a count per class.
+- **migrate** renames dependencies in `package.xml` and `CMakeLists.txt` with a rename table (for example `move_base` to `nav2_bringup`). Renames that need configuration work get a TODO marker with a link to the documentation.
+- **build** lists all missing rosdep keys at once, instead of stopping at the first one.
+
+`analyze`, `migrate` and `build` stay deterministic and offline: they never call Context7, and they read the snapshot, not the network.
+
 ## Fleets in a subfolder
 
 A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/my_hospital_fleet`. Doctor ROS then asks for confirmation before it changes anything:

@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Callable
 
+from doctor_ros.domain.models import MigrationChange, TodoMarker
+
 from .engine import RuleSpec, StructuredRuleResult
+from .jazzy_rename import GAZEBO_PLUGINS_DOC_URL, RENAME_TABLE, RenameEntry
 
 
 _PACKAGE_ID = "metadata.package_format_3"
@@ -22,15 +25,66 @@ _PYTHON_ID = "metadata.ament_python"
 _INTERFACE_ID = "interfaces.rosidl"
 _BUILD_PACKAGE_DEPENDENCY_ID = "build.dependency.package_xml"
 _BUILD_CMAKE_DEPENDENCY_ID = "build.dependency.cmake"
+_RENAME_PACKAGE_XML_ID = "metadata.dependency_rename.package_xml"
+_RENAME_CMAKE_ID = "metadata.dependency_rename.cmake_find_package"
 
 
-def _result(rule_id: str, path: str, content: str, converted: str, reason: str | None = None, *, output_path: str | None = None, package_name: str | None = None) -> StructuredRuleResult:
+def _result(rule_id: str, path: str, content: str, converted: str, reason: str | None = None, *, output_path: str | None = None, package_name: str | None = None, extra_changes: tuple[MigrationChange, ...] = (), extra_todos: tuple[TodoMarker, ...] = ()) -> StructuredRuleResult:
     if reason:
         return StructuredRuleResult(rule_id, path, output_path or path, content, "todo", reason)
     target = output_path or path
     if converted == content and target == path:
         return StructuredRuleResult(rule_id, path, target, content, "unchanged", "input already uses the ROS 2 representation")
-    return StructuredRuleResult(rule_id, path, target, converted, "changed")
+    return StructuredRuleResult(rule_id, path, target, converted, "changed", extra_changes=extra_changes, extra_todos=extra_todos)
+
+
+def _rename_changes(rule_id: str, path: str, names: list[str]) -> tuple[MigrationChange, ...]:
+    """One change per replaced occurrence of a Rename_Table name."""
+    return tuple(MigrationChange(rule_id, path, path, "changed") for name in names if name in RENAME_TABLE)
+
+
+_GAZEBO_PLUGINS_ID = "metadata.gazebo_plugins"
+
+
+def _rename_todo_text(entry: RenameEntry) -> str:
+    # One sentence, no period before the URL; the URL ends the text.
+    return f"{entry.ros2_target} replaces {entry.ros1_name}; port its config manually, see {entry.doc_url}"
+
+
+def _gazebo_plugins_todo_text() -> str:
+    return f"gazebo_plugins needs a manual port, see {GAZEBO_PLUGINS_DOC_URL}"
+
+
+def _dependency_todos(rename_rule_id: str, path: str, names: list[str]) -> tuple[TodoMarker, ...]:
+    """One TODO per distinct (rule id, path, ROS 1 name) for Config_Renames, plus gazebo_plugins.
+
+    ``gazebo_plugins`` is only reported here, where the file is converted. A file
+    that already is format 3 / ament_cmake returns early and gets no TODO, like
+    it gets no renames.
+    """
+    markers: list[TodoMarker] = []
+    seen: set[tuple[str, str, str]] = set()
+    for name in names:
+        entry = RENAME_TABLE.get(name)
+        if entry is not None and entry.config_rename:
+            key = (rename_rule_id, path, name)
+            if key in seen or not entry.ros2_target or not entry.doc_url:
+                continue
+            seen.add(key)
+            markers.append(TodoMarker(
+                rename_rule_id, path, _rename_todo_text(entry),
+                ros1_name=name, ros2_target=entry.ros2_target, doc_url=entry.doc_url,
+            ))
+        elif name == "gazebo_plugins" and name not in RENAME_TABLE:
+            key = (_GAZEBO_PLUGINS_ID, path, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            markers.append(TodoMarker(
+                _GAZEBO_PLUGINS_ID, path, _gazebo_plugins_todo_text(),
+                ros1_name=name, doc_url=GAZEBO_PLUGINS_DOC_URL,
+            ))
+    return tuple(markers)
 
 
 def _xml_text(root: ET.Element) -> str:
@@ -61,6 +115,8 @@ def _ros2_dependency(name: str, uses_cpp: bool) -> str | None:
     if name == "actionlib":
         # rclpy ships action clients; rclcpp needs rclcpp_action.
         return "rclcpp_action" if uses_cpp else None
+    if name in RENAME_TABLE:
+        return RENAME_TABLE[name].ros2_target
     return _ROS2_DEPENDENCIES.get(name, name)
 
 
@@ -126,7 +182,11 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
     rebuilt.append(export)
     root[:] = rebuilt
     root.attrib["format"] = "3"
-    return _result(_PACKAGE_ID, source_path, source, '<?xml version="1.0"?>\n' + _xml_text(root))
+    return _result(
+        _PACKAGE_ID, source_path, source, '<?xml version="1.0"?>\n' + _xml_text(root),
+        extra_changes=_rename_changes(_RENAME_PACKAGE_XML_ID, source_path, ros1_dependencies),
+        extra_todos=_dependency_todos(_RENAME_PACKAGE_XML_ID, source_path, ros1_dependencies),
+    )
 
 
 def _balanced_command(text: str, name: str) -> tuple[str, list[str]] | None:
@@ -194,6 +254,7 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
     _, tokens = find
     components = tokens[tokens.index("COMPONENTS") + 1 :] if "COMPONENTS" in tokens else []
     uses_cpp = "roscpp" in components
+    renamed_names: list[str] = list(components)
     dependencies: list[str] = []
     for component in components:
         mapped = _ros2_dependency(component, uses_cpp)
@@ -221,6 +282,7 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
         generate_tokens = generate[1]
         if "DEPENDENCIES" in generate_tokens:
             for name in generate_tokens[generate_tokens.index("DEPENDENCIES") + 1 :]:
+                renamed_names.append(name)
                 mapped = _ros2_dependency(name, uses_cpp)
                 if mapped is not None and mapped not in interface_dependencies:
                     interface_dependencies.append(mapped)
@@ -260,6 +322,7 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
         exported: list[str] = []
         if "CATKIN_DEPENDS" in package_tokens:
             for name in package_tokens[package_tokens.index("CATKIN_DEPENDS") + 1 :]:
+                renamed_names.append(name)
                 mapped = "rosidl_default_runtime" if name == "message_runtime" else _ros2_dependency(name, uses_cpp)
                 if mapped is not None and mapped not in exported:
                     exported.append(mapped)
@@ -304,7 +367,7 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
         output = output.rstrip() + "\n\nament_package()\n"
     if "catkin" in output.lower() or "\x00" in output:
         return _result(_CMAKE_ID, source_path, source, source, "unsupported catkin construct remains after deterministic conversion")
-    return _result(_CMAKE_ID, source_path, source, output)
+    return _result(_CMAKE_ID, source_path, source, output, extra_changes=_rename_changes(_RENAME_CMAKE_ID, source_path, renamed_names), extra_todos=_dependency_todos(_RENAME_CMAKE_ID, source_path, renamed_names))
 
 
 def _setup_transform(source_path: str, source: str, package_name: str | None = None) -> StructuredRuleResult:

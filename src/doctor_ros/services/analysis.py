@@ -27,6 +27,8 @@ from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import LEGACY_STATE_PATH, StateStore, state_store_for
 from .compose_robots import ComposeLaunch, ComposeRobotReader
+from doctor_ros.resources import JazzySnapshotError, load_jazzy_snapshot
+from .jazzy_dependencies import DEPENDENCY_CLASSES, DependencyManifestError, build_dependency_table
 from .map_images import MapImageError, read_pgm_header
 from .rospy_calls import ROSPY_SIGNATURES, bind_call, literal_scalar, literal_string, name_parameter, qos_keys
 from .setup import SetupService
@@ -899,6 +901,18 @@ class AnalysisService:
         for record in fleet.get("fleet_configuration", []):
             status = record.get("detected_format") or f"unresolved: {record.get('unresolved_reason')}"
             lines.append(f"- `{record['path']}`: {status}")
+        jazzy = result.get("jazzy_dependencies")
+        if jazzy is not None:
+            counts = jazzy["counts"]
+            lines.extend(["", "## Jazzy dependencies", "", f"Snapshot date: {jazzy['snapshot_date']}", ""])
+            lines.append("Counts: " + ", ".join(f"{name}: {counts.get(name, 0)}" for name in DEPENDENCY_CLASSES))
+            lines.extend(["", "| Package | Dependency | Class | ROS 2 target | Robots |", "| --- | --- | --- | --- | --- |"])
+            for row in jazzy["rows"]:
+                cells = (
+                    row["package"], row["dependency"], row["class"],
+                    row["ros2_target"] or "", ", ".join(row["robots"]),
+                )
+                lines.append("| " + " | ".join(str(cell).replace("|", "\\|") for cell in cells) + " |")
         lines.extend(["", "## Unresolved", ""])
         for item in result.get("unresolved", []):
             lines.append(f"- `{item['source_location']['path']}`: `{item['field']}`. {item['reason']}")
@@ -995,10 +1009,19 @@ class AnalysisService:
             "unresolved": sorted(state.unresolved, key=lambda item: (item["source_location"]["path"], item["field"], item["reason"])),
             "diagnostics": [diagnostic.to_dict() for diagnostic in state.diagnostics],
         }
+        table, table_failure = self._dependency_table(state, paths, payload)
+        if table is not None:
+            payload["jazzy_dependencies"] = table.to_dict()
+        if table_failure is not None:
+            state.diagnostics.append(table_failure)
+            outcome = "failure"
+            payload["outcome"] = outcome
+            payload["diagnostics"] = [diagnostic.to_dict() for diagnostic in state.diagnostics]
         try:
-            self.filesystem.write_text_atomic("migration/analysis.json", json.dumps(payload, indent=2, sort_keys=True) + "\n")
-            self.filesystem.write_text_atomic("migration/analysis.md", self._markdown(payload))
-            self.filesystem.write_text_atomic("migration/fleet/fleet-interface.yaml", self._yaml(fleet.to_dict()))
+            if table_failure is None:
+                self.filesystem.write_text_atomic("migration/analysis.json", json.dumps(payload, indent=2, sort_keys=True) + "\n")
+                self.filesystem.write_text_atomic("migration/analysis.md", self._markdown(payload))
+                self.filesystem.write_text_atomic("migration/fleet/fleet-interface.yaml", self._yaml(fleet.to_dict()))
         except Exception as exc:
             state.diagnostics.append(self._diagnostic("artifact_write_failed", "analysis artifacts could not be written.", cause=str(exc)))
             outcome = "failure"
@@ -1011,6 +1034,27 @@ class AnalysisService:
         if not commit.committed:
             return AnalysisResult("failure", diagnostics, context.migration_branch, False, payload, fleet, tuple(payload["inventory"]))
         return AnalysisResult(outcome, diagnostics, context.migration_branch, True, payload, fleet, tuple(payload["inventory"]))
+
+    def _dependency_table(self, state: _AnalysisState, paths: Sequence[str], payload: Mapping[str, Any]):
+        """Return (table, None) or (None, error diagnostic) when the snapshot or a manifest fails."""
+        try:
+            snapshot = load_jazzy_snapshot()
+        except JazzySnapshotError as exc:
+            return None, self._diagnostic("jazzy_snapshot_unavailable", f"the Jazzy snapshot could not be loaded: {exc}", cause=str(exc))
+        manifests = sorted(path for path in paths if Path(path).name.lower() == "package.xml" and "migration" not in Path(path).parts[:1])
+        texts: dict[str, str] = {}
+        for path in manifests:
+            try:
+                texts[path] = self.filesystem.read_text(path)
+            except Exception as exc:
+                return None, self._diagnostic("package_xml_unreadable", f"{path} could not be read for the Jazzy dependencies table.", path=path, cause=str(exc))
+        from doctor_ros.chart.packages import PackageIndex, robot_packages  # local: avoids an import cycle
+
+        try:
+            robots = robot_packages(payload, PackageIndex(manifests, texts))
+            return build_dependency_table(texts, snapshot, robots), None
+        except DependencyManifestError as exc:
+            return None, self._diagnostic("package_xml_unparsable", f"{exc.path} could not be parsed for the Jazzy dependencies table.", path=exc.path, cause=exc.cause)
 
     def _ensure_branch(self, context: StageContext):
         ensure = getattr(self.stage_committer, "_ensure_migration_branch", None)

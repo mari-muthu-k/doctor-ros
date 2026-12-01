@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from importlib.resources import files
 from typing import TYPE_CHECKING
 
@@ -50,6 +52,53 @@ def read_ros1_bridge_dockerfile() -> str:
 
 def read_logo_svg() -> str:
     return read_bundled_resource("doctor-ros-mark.svg")
+
+
+JAZZY_SNAPSHOT_NAME = "jazzy-snapshot.json"
+
+
+class JazzySnapshotError(RuntimeError):
+    """The packaged Jazzy snapshot is missing, unreadable or malformed."""
+
+
+@dataclass(frozen=True)
+class SnapshotSource:
+    url: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class JazzySnapshot:
+    snapshot_date: str
+    packages: frozenset[str]
+    system_keys: frozenset[str]
+    sources: tuple[SnapshotSource, ...]
+
+
+def read_jazzy_snapshot() -> dict:
+    """Return the parsed packaged Jazzy snapshot (raw dict)."""
+    try:
+        return json.loads(read_bundled_resource(JAZZY_SNAPSHOT_NAME))
+    except (OSError, ValueError) as exc:
+        raise JazzySnapshotError(
+            f"jazzy snapshot {JAZZY_SNAPSHOT_NAME} is missing or unreadable: {exc}"
+        ) from exc
+
+
+def load_jazzy_snapshot() -> JazzySnapshot:
+    """Load the packaged snapshot with frozenset package and system-key collections."""
+    data = read_jazzy_snapshot()
+    try:
+        return JazzySnapshot(
+            snapshot_date=str(data["snapshot_date"]),
+            packages=frozenset(data["packages"]),
+            system_keys=frozenset(data["system_keys"]),
+            sources=tuple(SnapshotSource(url=s["url"], commit=s["commit"]) for s in data["sources"]),
+        )
+    except (KeyError, TypeError) as exc:
+        raise JazzySnapshotError(
+            f"jazzy snapshot {JAZZY_SNAPSHOT_NAME} is malformed: {exc!r}"
+        ) from exc
 
 
 def read_demo_script(name: str) -> str:

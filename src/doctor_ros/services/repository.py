@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 from doctor_ros.domain.layout import GitLayout
 from doctor_ros.domain.models import Diagnostic
 from doctor_ros.ports.git_layout import RepositoryNotFound, resolve_git_layout
+
+
+def manifest_package_name(source: str, fallback: str) -> str:
+    """Return the ``<name>`` of a ``package.xml`` text, or ``fallback`` when absent.
+
+    Raises ``xml.etree.ElementTree.ParseError`` when the text is not well-formed XML.
+    """
+    root = ET.fromstring(source)
+    return next((
+        (child.text or "").strip()
+        for child in root
+        if child.tag.rsplit("}", 1)[-1] == "name" and (child.text or "").strip()
+    ), fallback)
 
 
 def resolve_repository(value: str | Path) -> GitLayout:
@@ -59,6 +73,7 @@ def subfolder_confirmation(layout: GitLayout, proposed_branch: str) -> tuple[Dia
 
 __all__ = [
     "RepositoryNotFound",
+    "manifest_package_name",
     "missing_repository_diagnostic",
     "resolve_repository",
     "subfolder_confirmation",

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from doctor_ros.domain.models import BuildConfiguration, BuildRequest, StageContext
+from doctor_ros.ports.containers import BuildRun
 from doctor_ros.ports.process import ProcessResult
 from doctor_ros.services.build import (
     BuildService,
@@ -49,6 +50,7 @@ class FakeRuntime:
         self.image_present_result = ProcessResult("docker", ("image", "inspect"), 0 if image_present else 1)
         self.rosdep = rosdep
         self.colcon = colcon
+        self.resolve_stderr = ""
         self.image_builds = []
         self.build_calls = []
 
@@ -64,9 +66,10 @@ class FakeRuntime:
 
     def run_build(self, image, layout, env, **kwargs):
         self.build_calls.append((image, layout, dict(env), kwargs))
-        return (
+        return BuildRun(
             ProcessResult("docker", ("run", "rosdep"), self.rosdep, stdout="rosdep out", duration_seconds=0.1),
             ProcessResult("docker", ("run", "colcon"), self.colcon, stdout="colcon out", duration_seconds=0.2),
+            ProcessResult("docker", ("run", "resolve"), 0, stdout="rosdep_resolve_exit=0\n", stderr=self.resolve_stderr),
         )
 
 
@@ -196,25 +199,30 @@ def test_docker_runtime_runs_rosdep_and_colcon_in_one_container(tmp_path):
     runner = ContainerRecordingRunner()
     runtime = DockerRuntime(runner)
     layout = WorkspaceLayoutDetector(tmp_path).detect(tmp_path)
-    rosdep, colcon = runtime.run_build(
+    runtime_result = runtime.run_build(
         "custom:jazzy", layout, {"BUILD_PROFILE": "test"},
         workspace_mount=tmp_path, output_mode="external_volume", timeout=12,
     )
+    rosdep, colcon = runtime_result
     assert rosdep.succeeded and colcon.succeeded
     commands = [call[0] for call in runner.calls]
     # One long-lived container: start, rosdep, colcon, then always remove it,
     # so packages installed by rosdep still exist when colcon runs.
-    assert [command[1] for command in commands] == ["run", "exec", "exec", "rm"]
+    assert [command[1] for command in commands] == ["run", "exec", "exec", "exec", "rm"]
+    assert runtime_result.resolve is not None and runtime_result.resolve.succeeded
     start = commands[0]
     assert start[0:4] == ("docker", "run", "--detach", "--rm")
     assert start[-3:] == ("custom:jazzy", "sleep", "infinity")
     assert any("readonly" in value and str(tmp_path) in value for value in start)
     assert "BUILD_PROFILE=test" in start
     assert commands[1][:5] == ("docker", "exec", "c0ffee", "bash", "-lc")
-    assert "rosdep install --from-paths src --ignore-src -y" in commands[1][-1]
-    assert "colcon build" in commands[2][-1]
-    assert commands[3] == ("docker", "rm", "--force", "c0ffee")
-    assert all(str(tmp_path) not in command[-1] for command in commands[1:3])
+    assert "rosdep keys --from-paths src --ignore-src" in commands[1][-1]
+    assert "rosdep install" not in commands[1][-1]  # the resolve exec precedes the install exec
+    assert "rosdep_resolve_exit=$resolve_rc" in commands[1][-1]
+    assert "rosdep install --from-paths src --ignore-src -y" in commands[2][-1]
+    assert "colcon build" in commands[3][-1]
+    assert commands[4] == ("docker", "rm", "--force", "c0ffee")
+    assert all(str(tmp_path) not in command[-1] for command in commands[1:4])
 
 
 def test_rosdep_failure_skips_colcon_and_still_removes_the_container(tmp_path):
@@ -227,7 +235,68 @@ def test_rosdep_failure_skips_colcon_and_still_removes_the_container(tmp_path):
     )
     assert not rosdep.succeeded
     assert colcon.exit_code is None and "skipped" in colcon.stderr
-    assert [call[0][1] for call in runner.calls] == ["run", "exec", "rm"]
+    assert [call[0][1] for call in runner.calls] == ["run", "exec", "exec", "rm"]
+    assert [call[0][-1] for call in runner.calls[1:3]][0].count("rosdep resolve") == 1
+
+
+def test_resolve_script_keeps_hostile_keys_out_of_the_shell(tmp_path):
+    """Keys come from `rosdep keys` output; they must reach rosdep only as argv."""
+    import shutil
+    import subprocess
+
+    from doctor_ros.ports.containers import ROSDEP_RESOLVE_BODY
+
+    bash = shutil.which("bash")
+    if bash is None or subprocess.run([bash, "-c", "xargs --version"], capture_output=True).returncode != 0:
+        pytest.skip("needs bash with GNU xargs")
+    # Relative paths only: the script runs with cwd=tmp_path so this also works
+    # under Git-for-Windows bash, which cannot take drive-letter PATH entries.
+    marker = tmp_path / "pwned"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    keys = tmp_path / "keys.txt"
+    log = tmp_path / "argv.txt"
+    hostile = ["x; touch pwned", "$(touch pwned)", "`touch pwned`", "a b'c\"d", "-h"]
+    keys.write_text("\n".join(hostile) + "\n", encoding="utf-8", newline="\n")
+    fake = bindir / "rosdep"
+    fake.write_text(
+        '#!/bin/bash\n'
+        'if [ "$1" = keys ]; then cat keys.txt; exit 0; fi\n'
+        'printf "%s\\n" "$@" > argv.txt\n'
+        "echo \"ERROR: no rosdep rule for 'a'\" >&2; exit 1\n",
+        encoding="utf-8", newline="\n",
+    )
+    fake.chmod(0o755)
+    completed = subprocess.run(
+        [bash, "-c", 'export PATH="$PWD/bin:$PATH"; ' + ROSDEP_RESOLVE_BODY],
+        capture_output=True, text=True, cwd=tmp_path,
+    )
+    assert not marker.exists()
+    assert log.read_text(encoding="utf-8").splitlines() == ["resolve", "--", *hostile]
+    assert "no rosdep rule for 'a'" in completed.stderr
+    assert completed.stdout.strip().endswith("rosdep_resolve_exit=123")
+
+
+def test_resolve_script_does_not_call_resolve_for_an_empty_key_list(tmp_path):
+    import shutil
+    import subprocess
+
+    from doctor_ros.ports.containers import ROSDEP_RESOLVE_BODY
+
+    bash = shutil.which("bash")
+    if bash is None or subprocess.run([bash, "-c", "xargs --version"], capture_output=True).returncode != 0:
+        pytest.skip("needs bash with GNU xargs")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "rosdep"
+    fake.write_text('#!/bin/bash\n[ "$1" = keys ] && exit 0\necho resolve-called >&2\nexit 9\n', encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    completed = subprocess.run(
+        [bash, "-c", 'export PATH="$PWD/bin:$PATH"; ' + ROSDEP_RESOLVE_BODY],
+        capture_output=True, text=True, cwd=tmp_path,
+    )
+    assert "resolve-called" not in completed.stderr
+    assert completed.stdout.strip() == "rosdep_resolve_exit=0"
 
 
 def test_container_that_cannot_start_is_an_infrastructure_error(tmp_path):
@@ -335,7 +404,7 @@ class ScriptedRuntime(FakeRuntime):
         rosdep = self.rosdep_results[min(index, len(self.rosdep_results) - 1)]
         colcon = self.colcon_results[min(index, len(self.colcon_results) - 1)]
         self.build_calls.append((image, layout, dict(env), kwargs))
-        return (
+        return BuildRun(
             ProcessResult("docker", ("run", "rosdep"), rosdep),
             ProcessResult(
                 "docker",
@@ -344,6 +413,7 @@ class ScriptedRuntime(FakeRuntime):
                 stderr=colcon[1],
                 timed_out=colcon[0] is None and colcon[1] == "deadline",
             ),
+            ProcessResult("docker", ("run", "resolve"), 0, stdout="rosdep_resolve_exit=0\n"),
         )
 
 
