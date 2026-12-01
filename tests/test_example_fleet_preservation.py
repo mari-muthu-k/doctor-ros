@@ -417,5 +417,5 @@ def test_shipped_mcp_json_pins_the_published_server():
     config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
     server = config["mcpServers"]["doctor-ros"]
     assert server["command"] == "uvx"
-    assert server["args"] == ["doctor-ros-mcp==1.1.1"]
-    assert re.fullmatch(r"doctor-ros-mcp==1\.1\.1", server["args"][0])
+    assert server["args"] == ["doctor-ros-mcp==1.1.2"]
+    assert re.fullmatch(r"doctor-ros-mcp==1\.1\.2", server["args"][0])
