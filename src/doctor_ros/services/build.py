@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
@@ -128,6 +129,20 @@ def detect_workspace_layout(
     )
 
 
+DEFAULT_BUILD_TIMEOUT = 1800.0
+BUILD_TIMEOUT_ENV = "DOCTOR_ROS_BUILD_TIMEOUT"
+_TIMEOUT_FROM_ENV: Any = object()
+
+
+def _configured_timeout() -> float:
+    """Seconds from DOCTOR_ROS_BUILD_TIMEOUT; the default when unset or not a positive number."""
+    try:
+        value = float(os.environ.get(BUILD_TIMEOUT_ENV, ""))
+    except ValueError:
+        return DEFAULT_BUILD_TIMEOUT
+    return value if value > 0 and value != float("inf") else DEFAULT_BUILD_TIMEOUT
+
+
 class BuildService:
     """Build migrated source without modifying source files for infrastructure errors."""
 
@@ -139,7 +154,7 @@ class BuildService:
         container_runtime: ContainerRuntime | None = None,
         stage_committer: StageCommitter | None = None,
         runtime_factory: Callable[[str, ProcessRunner], ContainerRuntime] | None = None,
-        timeout: float | None = 1800.0,
+        timeout: float | None = _TIMEOUT_FROM_ENV,
         runtime: ContainerRuntime | None = None,
         migration_service: MigrationService | None = None,
     ) -> None:
@@ -156,7 +171,7 @@ class BuildService:
             stage_committer=self.stage_committer,
         )
         self.runtime_factory = runtime_factory or self._default_runtime
-        self.timeout = timeout
+        self.timeout = _configured_timeout() if timeout is _TIMEOUT_FROM_ENV else timeout
 
     @staticmethod
     def _default_runtime(name: str, runner: ProcessRunner) -> ContainerRuntime:
@@ -275,11 +290,13 @@ class BuildService:
     def _runtime_result_diagnostics(
         result: ProcessResult,
         step: str,
+        timeout: float | None = None,
     ) -> list[Diagnostic]:
         if result.timed_out:
-            return [BuildService._diagnostic(
-                "process_timeout", f"{step} timed out before completion.", cause=result.stderr
-            )]
+            message = f"{step} timed out before completion."
+            if timeout is not None:
+                message = f"{step} timed out at the {timeout:g}s limit; set {BUILD_TIMEOUT_ENV} (seconds) to change it."
+            return [BuildService._diagnostic("process_timeout", message, cause=result.stderr)]
         if result.canceled:
             return [BuildService._diagnostic(
                 "process_canceled", f"{step} was canceled before completion.", cause=result.stderr
@@ -733,12 +750,13 @@ class BuildService:
                         payload["colcon_command"] = colcon.display_command
 
                         if not rosdep.succeeded:
-                            diagnostics.extend(self._runtime_result_diagnostics(rosdep, "rosdep install"))
-                            diagnostics.append(self._diagnostic(
-                                "dependency_resolution_failed",
-                                "rosdep install failed; colcon was not run and no automatic fix was attempted.",
-                                cause=rosdep.stderr or rosdep.stdout,
-                            ))
+                            diagnostics.extend(self._runtime_result_diagnostics(rosdep, "rosdep install", self.timeout))
+                            if not rosdep.timed_out:
+                                diagnostics.append(self._diagnostic(
+                                    "dependency_resolution_failed",
+                                    "rosdep install failed; colcon was not run and no automatic fix was attempted.",
+                                    cause=rosdep.stderr or rosdep.stdout,
+                                ))
                             if payload["fix_attempts"]:
                                 payload["fix_attempts"][-1]["remaining_failure"] = {
                                     "kind": "rosdep",
@@ -751,7 +769,7 @@ class BuildService:
                                 payload["fix_attempts"][-1]["remaining_failure"] = None
                             break
 
-                        runtime_diagnostics = self._runtime_result_diagnostics(colcon, "colcon build")
+                        runtime_diagnostics = self._runtime_result_diagnostics(colcon, "colcon build", self.timeout)
                         if colcon.timed_out or colcon.canceled or colcon.missing_executable:
                             diagnostics.extend(runtime_diagnostics)
                             break
