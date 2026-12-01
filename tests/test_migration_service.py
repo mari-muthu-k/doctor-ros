@@ -97,7 +97,7 @@ def test_migration_service_walks_all_supported_inputs_in_stable_order(tmp_path):
     assert (tmp_path / "ignored.txt").read_text(encoding="utf-8") == "must remain untouched\n"
     assert set(path for stage in git.staged for path in stage) <= {
         "migration/changes.json", "migration/changes.md", "robot/package.xml", "robot/CMakeLists.txt",
-        "robot/setup.py", "robot/launch/robot.launch", "robot/node.py",
+        "robot/setup.py", "robot/launch/robot.launch", "robot/launch/robot.launch.xml", "robot/node.py",
     }
 
 
