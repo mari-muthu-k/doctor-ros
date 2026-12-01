@@ -34,6 +34,7 @@ from doctor_ros.ports.process import ProcessResult, ProcessRunner
 from doctor_ros.resources import bundled_resource
 from doctor_ros.domain.paths import normalize_repository_relative_path
 from .images import ImagePreparer
+from .missing_keys import MissingRosdepKey, parse_missing_keys, read_workspace_manifests
 from .migration import MigrationService
 from .staging import StageCommitter
 
@@ -469,6 +470,7 @@ class BuildService:
         mount: Path,
         output_mode: str,
         timeout: float | None,
+        resolve_gate: Callable[[ProcessResult], bool] | None = None,
     ) -> tuple[ProcessResult, ProcessResult]:
         try:
             return runtime.run_build(
@@ -478,9 +480,27 @@ class BuildService:
                 workspace_mount=mount,
                 output_mode=output_mode,
                 timeout=timeout,
+                resolve_gate=resolve_gate,
             )
         except TypeError:
             return runtime.run_build(image, layout, environment)
+
+    @staticmethod
+    def _missing_keys(
+        resolve: ProcessResult | None, mount: Path
+    ) -> tuple[list[MissingRosdepKey] | None, str | None]:
+        """Return ``(list, None)`` or ``(None, reason)`` when the list is unavailable."""
+        if resolve is None:
+            return None, "the container runtime did not run the rosdep resolve step"
+        try:
+            keys = parse_missing_keys(resolve, read_workspace_manifests(mount))
+        except Exception as exc:  # unreadable workspace; fall back to the normal path
+            return None, f"the rosdep resolve output could not be checked: {exc}"
+        if keys is None:
+            if resolve.timed_out or resolve.canceled or resolve.missing_executable:
+                return None, "the rosdep resolve step did not complete"
+            return None, "the rosdep resolve output could not be matched to the workspace packages"
+        return keys, None
 
     def _write_log(self, payload: Mapping[str, Any]) -> Diagnostic | None:
         try:
@@ -619,7 +639,7 @@ class BuildService:
                 if self._prepare_image(runtime, configuration, diagnostics, operations):
                     while True:
                         try:
-                            rosdep, colcon = self._run_build(
+                            run = self._run_build(
                                 runtime,
                                 configuration.image,
                                 layout,
@@ -627,7 +647,11 @@ class BuildService:
                                 mount,
                                 configuration.output_mode,
                                 self.timeout,
+                                # False stops the runtime before rosdep install and colcon.
+                                lambda resolved: not self._missing_keys(resolved, mount)[0],
                             )
+                            rosdep, colcon = run[0], run[1]
+                            resolve = getattr(run, "resolve", None)
                         except Exception as exc:
                             diagnostics.append(self._diagnostic(
                                 "mount_setup_failed",
@@ -636,6 +660,31 @@ class BuildService:
                                 cause=str(exc),
                             ))
                             break
+
+                        missing, unavailable_reason = self._missing_keys(resolve, mount)
+                        if missing:
+                            listed = [item.to_dict() for item in missing]
+                            build_runs.append({
+                                "attempt": len(build_runs),
+                                "resolve": self._process_data(resolve),
+                                "rosdep_install": "not run",
+                                "colcon": "not run",
+                            })
+                            payload["missing_keys"] = listed
+                            payload.pop("missing_keys_unavailable", None)
+                            payload.pop("reason", None)
+                            diagnostics.append(self._diagnostic(
+                                "missing_rosdep_keys",
+                                f"{len(listed)} rosdep key(s) are missing; colcon was not run.",
+                                cause=", ".join(f"{item['package']}: {item['rosdep_key']}" for item in listed),
+                            ))
+                            break
+                        if missing is None:
+                            payload["missing_keys_unavailable"] = True
+                            payload["reason"] = unavailable_reason
+                        else:
+                            payload.pop("missing_keys_unavailable", None)
+                            payload.pop("reason", None)
 
                         run_number = len(build_runs)
                         build_runs.append({

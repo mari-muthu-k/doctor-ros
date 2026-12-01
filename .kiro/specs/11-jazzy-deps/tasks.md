@@ -81,13 +81,13 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Tests in `tests/test_analyze_jazzy_dependencies.py`: table in both artifacts with the date and five counts, two runs on an unchanged repository give byte-identical content, a missing snapshot and an unparsable `package.xml` each give a non-zero outcome with the old files unchanged, existing analyze tests still pass
     - _Requirements: 4.1, 4.4, 4.5, 4.6, 4.7, 8.6_
 
-- [ ] 5. Build: all missing rosdep keys at once
-  - [ ] 5.1 Add the rosdep resolve step to the container runtime
+- [x] 5. Build: all missing rosdep keys at once
+  - [x] 5.1 Add the rosdep resolve step to the container runtime
     - In `ContainerRuntime.run_build()` (`ports/containers.py`), add the `rosdep keys --from-paths src --ignore-src` plus `rosdep resolve` step before `rosdep install`, in the same container, ending with the `rosdep_resolve_exit=$?` marker
     - Update the scripted runtimes in `tests/test_build.py` to answer the new step before the existing `rosdep install` and colcon steps, and confirm the existing build tests pass
     - _Requirements: 7.1, 7.7_
 
-  - [ ] 5.2 Implement `parse_missing_keys` and the `MissingRosdepKey` model
+  - [x] 5.2 Implement `parse_missing_keys` and the `MissingRosdepKey` model
     - Add `MissingRosdepKey` and the pure function `parse_missing_keys(resolve_output, manifests)` (module chosen next to the build service): keys from `ERROR: no rosdep rule for '<key>'` lines, one pair per declaring package across all eight dependency tags, `ros2_target` and `documentation_url` added only for `RENAME_TABLE` keys (absent, not null, otherwise), sorted by package then key and deduplicated
     - Return `None` for an `ERROR:` line that is not `no rosdep rule for`, a non-zero exit marker with no such line, or a reported key declared by no package; an empty `keys` output or exit 0 gives an empty list
     - Add a helper that reads `manifests` from the workspace `package.xml` files with the same `rglob("package.xml")` approach as `_dependency_source_path`
@@ -95,7 +95,7 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Add the property-based test with `hypothesis`, written as a regular test in the same file, `@settings(max_examples=100, deadline=None)`, docstring tag `Feature: 11-jazzy-deps, Property 4: The Missing_Keys_List is complete, sorted and deduplicated`: for any unknown keys and package-to-keys map, every pair appears exactly once, sorted by package then key
     - _Requirements: 7.3, 7.4, 7.5, 8.7, 8.11_
 
-  - [ ] 5.3 Wire the Missing_Keys_List into `BuildService`, `build.json` and the result
+  - [x] 5.3 Wire the Missing_Keys_List into `BuildService`, `build.json` and the result
     - In `BuildService.build()`, call the resolve step and `parse_missing_keys` before the rosdep-install and colcon loop; a non-empty list skips colcon, sets outcome `failure`, writes `missing_keys` to `migration/logs/build.json` and includes the whole list in the build result
     - When `parse_missing_keys` returns `None`, run the existing `rosdep install`/colcon path and `_classify_colcon_failure` unchanged, and record `{"missing_keys_unavailable": true, "reason": "<cause>"}` in `build.json` and in the result; an empty list runs colcon and the existing automatic fixes unchanged
     - Wire the new step through the container wiring in `services/wiring.py` if the runtime construction needs it
