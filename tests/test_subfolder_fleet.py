@@ -126,6 +126,29 @@ def test_confirmed_subfolder_is_not_asked_again_on_rerun(tmp_path):
     assert not (fleet / ".git").exists()
 
 
+def test_record_of_a_deleted_migration_branch_is_backed_up_and_setup_starts_fresh(tmp_path):
+    from datetime import date
+
+    root = _repo_with_fleets(tmp_path)
+    fleet = root / "fleet"
+    assert _analyze(fleet)["outcome"] == CONFIRMATION
+    _analyze(fleet, confirm_subfolder=True)
+    (record,) = [path.parent for path in _state_files(root)]
+    _git(root, "checkout", "-q", "main")
+    _git(root, "branch", "-D", "ros2-jazzy")
+
+    payload = _analyze(fleet)
+
+    assert "migration_branch_missing" not in _codes(payload), payload
+    assert payload["outcome"] in ("success", "incomplete"), payload
+    backup = root / ".git" / "doctor-ros-backup" / f"{record.name}-{date.today().isoformat()}"
+    assert (backup / "state.yaml").is_file()
+    assert "ros2-jazzy" in _git(root, "branch", "--list", "--format=%(refname:short)").splitlines()
+    assert [path.parent.name for path in _state_files(root)] == [record.name]
+    note = payload["data"]["stale_record_moved"]
+    assert "\n" not in note and "ros2-jazzy" in note and backup.name in note
+
+
 def test_second_subfolder_asks_once_and_conflicts_with_first_fleets_branch(tmp_path):
     root = _repo_with_fleets(tmp_path, fleets=("fleet_a", "fleet_b"))
     fleet_a, fleet_b = root / "fleet_a", root / "fleet_b"
