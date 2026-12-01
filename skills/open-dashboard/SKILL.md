@@ -5,7 +5,7 @@ license: "Apache-2.0"
 compatibility: "Requires uv (uvx) on the PATH and a doctor-ros-mcp release that includes the dashboard."
 metadata:
   author: "Doctor ROS contributors"
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Open the dashboard
@@ -25,7 +25,7 @@ Use the workspace root. Fleets are found up to two levels down. If the user name
 Run this with the background process tool, never as a blocking command. The server runs until it is stopped. It prints the link and opens the browser itself.
 
 ```text
-uvx --from doctor-ros-mcp==1.0.0 doctor-ros start
+uvx --from doctor-ros-mcp==1.1.0 doctor-ros start
 ```
 
 Use the same version pin as `mcp.json`. If the workspace MCP settings run Doctor ROS from a local checkout (`uvx --from <path> doctor-ros-mcp`), use the same `--from <path>` so the dashboard matches the server being tested.
