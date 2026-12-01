@@ -39,10 +39,33 @@ def test_package_metadata_is_format_three_and_repeatable(package):
 
 def test_package_dependencies_map_to_their_ros2_packages():
     python = convert_package_xml((PACKAGES[0] / "package.xml").read_text()).content
-    for ros2 in ("rclpy", "tf2_ros", "nav2_msgs", "action_msgs", "ros2launch", "geometry_msgs", "std_msgs"):
-        assert f"<depend>{ros2}</depend>" in python
+    for ros2 in ("tf2_ros", "nav2_msgs", "action_msgs", "geometry_msgs", "std_msgs"):
+        assert f"<build_depend>{ros2}</build_depend>" in python
+    for ros2 in ("rclpy", "tf2_ros", "nav2_msgs", "ros2launch", "geometry_msgs", "std_msgs"):
+        assert f"<exec_depend>{ros2}</exec_depend>" in python
     cpp = convert_package_xml((PACKAGES[1] / "package.xml").read_text()).content
-    assert "<depend>rclcpp</depend>" in cpp and "<depend>tf2_ros</depend>" in cpp
+    assert "<build_depend>rclcpp</build_depend>" in cpp and "<exec_depend>tf2_ros</exec_depend>" in cpp
+
+
+def test_package_dependencies_keep_their_ros1_tag_kind():
+    source = (
+        '<?xml version="1.0"?>\n<package format="2">\n  <name>demo</name>\n  <version>0.1.0</version>\n'
+        '  <description>d</description>\n  <maintainer email="a@b.c">a</maintainer>\n  <license>MIT</license>\n'
+        "  <buildtool_depend>catkin</buildtool_depend>\n"
+        "  <depend>std_msgs</depend>\n  <build_depend>roscpp</build_depend>\n"
+        "  <build_export_depend>geometry_msgs</build_export_depend>\n"
+        "  <exec_depend>aws_robomaker_hospital_world</exec_depend>\n  <exec_depend>map_server</exec_depend>\n"
+        "  <test_depend>rostest</test_depend>\n</package>\n"
+    )
+    content = convert_package_xml(source).content
+    assert "<depend>std_msgs</depend>" in content
+    assert "<build_depend>rclcpp</build_depend>" in content
+    assert "<build_export_depend>geometry_msgs</build_export_depend>" in content
+    assert "<exec_depend>aws_robomaker_hospital_world</exec_depend>" in content
+    assert "<exec_depend>nav2_map_server</exec_depend>" in content
+    assert "<test_depend>rostest</test_depend>" in content
+    for name in ("rclcpp", "geometry_msgs", "aws_robomaker_hospital_world", "nav2_map_server"):
+        assert f"<depend>{name}</depend>" not in content
 
 
 @pytest.mark.parametrize("package", PACKAGES)

@@ -130,25 +130,26 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
     exports = [child for child in children if child.tag.rsplit("}", 1)[-1] == "export"]
     if any(item.tag.rsplit("}", 1)[-1] == "build_type" for export in exports for item in export):
         return _result(_PACKAGE_ID, source_path, source, source, "package.xml already declares an export build_type; choose the ROS 2 build type manually")
-    ros1_dependencies = [
-        (child.text or "").strip()
+    tagged_dependencies = [
+        (child.tag.rsplit("}", 1)[-1], (child.text or "").strip())
         for child in children
         if child.tag.rsplit("}", 1)[-1] in _DEPENDENCY_TAGS and (child.text or "").strip()
     ]
-    test_dependencies = {
-        (child.text or "").strip()
-        for child in children
-        if child.tag.rsplit("}", 1)[-1] == "test_depend"
-    }
+    ros1_dependencies = [name for _, name in tagged_dependencies]
+    test_dependencies = {name for tag, name in tagged_dependencies if tag == "test_depend"}
     uses_cpp = "roscpp" in ros1_dependencies
     generates_interfaces = "message_generation" in ros1_dependencies or "message_runtime" in ros1_dependencies
-    dependencies: list[str] = []
-    for name in ros1_dependencies:
-        if name in test_dependencies:
+    # Each dependency keeps its ROS 1 tag kind (exec_depend stays exec_depend).
+    dependencies: list[tuple[str, str]] = []
+    for tag, name in tagged_dependencies:
+        if tag == "test_depend" or name in test_dependencies:
             continue
         mapped = _ros2_dependency(name, uses_cpp)
-        if mapped is not None and mapped not in dependencies:
-            dependencies.append(mapped)
+        if mapped is not None and (tag, mapped) not in dependencies:
+            dependencies.append((tag, mapped))
+    # <depend> already covers build, build_export and exec; drop narrower duplicates.
+    full = {name for tag, name in dependencies if tag == "depend"}
+    dependencies = [(tag, name) for tag, name in dependencies if tag == "depend" or name not in full]
 
     def element(tag: str, text: str | None = None) -> ET.Element:
         node = ET.Element(tag)
@@ -159,7 +160,7 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
     rebuilt.append(element("buildtool_depend", "ament_cmake"))
     if generates_interfaces:
         rebuilt.append(element("buildtool_depend", "rosidl_default_generators"))
-    rebuilt.extend(element("depend", name) for name in dependencies)
+    rebuilt.extend(element(tag, name) for tag, name in dependencies)
     for name in sorted(test_dependencies):
         mapped = _ros2_dependency(name, uses_cpp)
         if mapped is not None:
