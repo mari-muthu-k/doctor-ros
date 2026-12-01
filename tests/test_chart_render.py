@@ -374,3 +374,15 @@ def test_property_6_chart_modules_read_no_clock() -> None:
             elif isinstance(node, ast.Attribute):
                 assert not (isinstance(node.value, ast.Name) and node.value.id in {"time", "datetime"}), path
                 assert node.attr not in {"strftime", "utcnow", "now", "today"}, path
+
+
+def test_duplicate_robot_names_give_the_same_verdict_in_either_order() -> None:
+    from doctor_ros.chart.collect import build_robots
+
+    def rows(order):
+        items = [{"robot_id": "r", "overall": v} for v in order]
+        text = json.dumps({"overall": "PARTIAL", "robots": items})
+        return build_robots({VERIFICATION_PATH: text}, {"r": ("p",)}, ())[0]
+
+    assert rows(("PASS", "PARTIAL")) == rows(("PARTIAL", "PASS"))
+    assert rows(("PASS", "PARTIAL"))[0].verdict == "PARTIAL"
