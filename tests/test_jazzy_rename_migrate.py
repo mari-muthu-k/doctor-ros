@@ -220,20 +220,27 @@ def test_one_todo_per_distinct_name_even_with_shared_target():
     assert sorted(t.ros1_name for t in result.todos) == ["base_local_planner", "dwa_local_planner", "navfn"]
 
 
-def test_gazebo_plugins_is_left_unchanged_with_one_todo():
-    assert "gazebo_plugins" not in RENAME_TABLE
+def test_gazebo_plugins_becomes_ros_gz_bridge_with_a_plugin_todo():
     package = convert_package_xml(_package_xml("roscpp", "gazebo_plugins", "gazebo_plugins")).to_rule_result()
-    assert "gazebo_plugins" in _depends(package.content)
+    assert "gazebo_plugins" not in _depends(package.content)
+    assert "ros_gz_bridge" in _depends(package.content)
     assert len(package.todos) == 1
     todo = package.todos[0]
     assert (todo.rule_id, todo.ros1_name, todo.doc_url, todo.ros2_target) == (
-        "metadata.gazebo_plugins", "gazebo_plugins", GAZEBO_PLUGINS_DOC_URL, None,
+        PACKAGE_RULE, "gazebo_plugins", GAZEBO_PLUGINS_DOC_URL, "ros_gz_bridge",
     )
-    assert "manual port" in todo.reason
+    assert "libgazebo_ros_*.so" in todo.reason and "gz-sim system plugins" in todo.reason
     _assert_one_sentence_text(todo.reason, GAZEBO_PLUGINS_DOC_URL)
     cmake = convert_cmake(_cmake("gazebo_plugins"), package_name="demo").to_rule_result()
-    assert "find_package(gazebo_plugins REQUIRED)" in cmake.content
-    assert [t.rule_id for t in cmake.todos] == ["metadata.gazebo_plugins"]
+    assert "find_package(ros_gz_bridge REQUIRED)" in cmake.content
+    assert "gazebo_plugins" not in cmake.content
+    assert [t.rule_id for t in cmake.todos] == [CMAKE_RULE]
+
+
+def test_map_server_becomes_nav2_map_server_without_a_todo():
+    package = convert_package_xml(_package_xml("roscpp", "map_server")).to_rule_result()
+    assert "nav2_map_server" in _depends(package.content) and "map_server" not in _depends(package.content)
+    assert package.todos == ()
 
 
 def test_unmapped_names_get_no_todo():
@@ -258,12 +265,12 @@ def test_service_todos_make_outcome_incomplete_and_are_listed(tmp_path):
 
     assert result.outcome == "incomplete"
     data = json.loads((tmp_path / "migration" / "changes.json").read_text(encoding="utf-8"))
-    todos = {t["rule_id"]: t for t in data["todos"] if t["rule_id"].startswith("metadata.")}
-    move = todos[PACKAGE_RULE]
+    todos = {t["ros1_name"]: t for t in data["todos"] if t["rule_id"] == PACKAGE_RULE}
+    move = todos["move_base"]
     assert (move["ros1_name"], move["ros2_target"], move["doc_url"], move["source_path"]) == (
         "move_base", "nav2_bringup", RENAME_TABLE["move_base"].doc_url, "pkg/package.xml",
     )
-    assert todos["metadata.gazebo_plugins"]["ros1_name"] == "gazebo_plugins"
+    assert todos["gazebo_plugins"]["ros2_target"] == "ros_gz_bridge"
     markdown = (tmp_path / "migration" / "changes.md").read_text(encoding="utf-8")
     section = markdown.split("## TODO Markers", 1)[1]
-    assert move["reason"] in section and todos["metadata.gazebo_plugins"]["reason"] in section
+    assert move["reason"] in section and todos["gazebo_plugins"]["reason"] in section

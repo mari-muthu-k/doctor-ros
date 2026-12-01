@@ -39,6 +39,14 @@ RENAME_TABLE: dict[str, RenameEntry] = {
         RenameEntry("global_planner", "nav2_navfn_planner", _NAVFN_URL, True),
         RenameEntry("gazebo_ros", "ros_gz_sim", GAZEBO_PLUGINS_DOC_URL, True),
         RenameEntry("gazebo_msgs", "ros_gz_interfaces", GAZEBO_PLUGINS_DOC_URL, True),
+        # The libgazebo_ros_*.so plugins in URDF/SDF need gz-sim system plugins.
+        RenameEntry("gazebo_plugins", "ros_gz_bridge", GAZEBO_PLUGINS_DOC_URL, True),
+        RenameEntry(
+            "map_server",
+            "nav2_map_server",
+            _NAV2 + "configuration_guide/core_servers/map_server/configuring_map_server/",
+            False,
+        ),
         RenameEntry(
             "tf",
             "tf2_ros",

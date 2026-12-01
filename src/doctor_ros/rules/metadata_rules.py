@@ -16,7 +16,7 @@ from typing import Callable
 from doctor_ros.domain.models import MigrationChange, TodoMarker
 
 from .engine import RuleSpec, StructuredRuleResult
-from .jazzy_rename import GAZEBO_PLUGINS_DOC_URL, RENAME_TABLE, RenameEntry
+from .jazzy_rename import RENAME_TABLE, RenameEntry
 
 
 _PACKAGE_ID = "metadata.package_format_3"
@@ -43,24 +43,23 @@ def _rename_changes(rule_id: str, path: str, names: list[str]) -> tuple[Migratio
     return tuple(MigrationChange(rule_id, path, path, "changed") for name in names if name in RENAME_TABLE)
 
 
-_GAZEBO_PLUGINS_ID = "metadata.gazebo_plugins"
-
 
 def _rename_todo_text(entry: RenameEntry) -> str:
     # One sentence, no period before the URL; the URL ends the text.
+    if entry.ros1_name == "gazebo_plugins":
+        return (
+            f"{entry.ros2_target} replaces gazebo_plugins; port libgazebo_ros_*.so plugins in URDF/SDF "
+            f"to gz-sim system plugins manually, see {entry.doc_url}"
+        )
     return f"{entry.ros2_target} replaces {entry.ros1_name}; port its config manually, see {entry.doc_url}"
 
 
-def _gazebo_plugins_todo_text() -> str:
-    return f"gazebo_plugins needs a manual port, see {GAZEBO_PLUGINS_DOC_URL}"
-
-
 def _dependency_todos(rename_rule_id: str, path: str, names: list[str]) -> tuple[TodoMarker, ...]:
-    """One TODO per distinct (rule id, path, ROS 1 name) for Config_Renames, plus gazebo_plugins.
+    """One TODO per distinct (rule id, path, ROS 1 name) for Config_Renames.
 
-    ``gazebo_plugins`` is only reported here, where the file is converted. A file
-    that already is format 3 / ament_cmake returns early and gets no TODO, like
-    it gets no renames.
+    TODOs are only reported here, where the file is converted. A file that
+    already is format 3 / ament_cmake returns early and gets no TODO, like it
+    gets no renames.
     """
     markers: list[TodoMarker] = []
     seen: set[tuple[str, str, str]] = set()
@@ -74,15 +73,6 @@ def _dependency_todos(rename_rule_id: str, path: str, names: list[str]) -> tuple
             markers.append(TodoMarker(
                 rename_rule_id, path, _rename_todo_text(entry),
                 ros1_name=name, ros2_target=entry.ros2_target, doc_url=entry.doc_url,
-            ))
-        elif name == "gazebo_plugins" and name not in RENAME_TABLE:
-            key = (_GAZEBO_PLUGINS_ID, path, name)
-            if key in seen:
-                continue
-            seen.add(key)
-            markers.append(TodoMarker(
-                _GAZEBO_PLUGINS_ID, path, _gazebo_plugins_todo_text(),
-                ros1_name=name, doc_url=GAZEBO_PLUGINS_DOC_URL,
             ))
     return tuple(markers)
 

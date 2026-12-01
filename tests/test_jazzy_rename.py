@@ -20,11 +20,18 @@ EXPECTED = {
     "global_planner": "nav2_navfn_planner",
     "gazebo_ros": "ros_gz_sim",
     "gazebo_msgs": "ros_gz_interfaces",
+    "gazebo_plugins": "ros_gz_bridge",
+    "map_server": "nav2_map_server",
     "tf": "tf2_ros",
 }
 
 
-def test_table_has_the_nine_required_entries():
+def test_gazebo_plugins_is_a_config_rename_with_the_gazebo_migration_doc():
+    entry = RENAME_TABLE["gazebo_plugins"]
+    assert entry.config_rename and entry.doc_url == GAZEBO_PLUGINS_DOC_URL
+
+
+def test_table_has_the_required_entries():
     assert {k: v.ros2_target for k, v in RENAME_TABLE.items()} == EXPECTED
     assert all(k == v.ros1_name for k, v in RENAME_TABLE.items())
 
@@ -34,9 +41,10 @@ def test_every_url_is_https():
     assert GAZEBO_PLUGINS_DOC_URL.startswith("https://")
 
 
-def test_eight_config_renames_and_tf_is_not_one():
+def test_config_renames_exclude_tf_and_map_server():
     assert not RENAME_TABLE["tf"].config_rename
-    assert sum(e.config_rename for e in RENAME_TABLE.values()) == 8
+    assert not RENAME_TABLE["map_server"].config_rename
+    assert sum(e.config_rename for e in RENAME_TABLE.values()) == 9
 
 
 def test_no_entry_names_a_parameter_launch_or_plugin_file():

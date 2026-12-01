@@ -113,9 +113,9 @@ def test_hospital_fleets_dependency_flow(tmp_path, capsys):
     # Colcon must never run: the resolve step reports unresolved keys and gates it.
     # The real analyze runs on the pre-migration tree, but build runs on the migrated tree,
     # where ROS 1 names are already renamed. The scripted rosdep therefore reports only
-    # names that stay unresolved after migration: the made-up key, gazebo_plugins (no
-    # rename) and renamed targets (nav2_bringup, nav2_amcl) it claims it cannot resolve.
-    runtime = GatedRuntime([_resolve(MADE_UP, "gazebo_plugins", "nav2_bringup", "nav2_amcl")])
+    # names that stay unresolved after migration: the made-up key and renamed targets
+    # (ros_gz_bridge, nav2_bringup, nav2_amcl) it claims it cannot resolve.
+    runtime = GatedRuntime([_resolve(MADE_UP, "ros_gz_bridge", "nav2_bringup", "nav2_amcl")])
 
     # --- analyze: Dependency_Table on the pre-migration fixture -----------------------
     analysis = _run(root, runtime, capsys, "analyze", codes=(0,))
@@ -128,8 +128,7 @@ def test_hospital_fleets_dependency_flow(tmp_path, capsys):
     assert rows["hospital_nav", "std_msgs"]["class"] == "on jazzy"
     assert rows["hospital_nav", "python3-yaml"]["class"] == "system key"
     assert rows["hospital_nav", MADE_UP]["class"] == "not on jazzy"
-    assert rows["hospital_nav", "gazebo_plugins"]["class"] == "not on jazzy"
-    for name in ("move_base", "dwa_local_planner", "amcl", "gazebo_ros", "gazebo_msgs"):
+    for name in ("move_base", "dwa_local_planner", "amcl", "gazebo_ros", "gazebo_plugins", "gazebo_msgs"):
         row = rows["hospital_nav", name]
         assert row["class"] == "renamed" and row["ros2_target"] == RENAME_TABLE[name].ros2_target
     # Robots that use the shared package are listed on its rows.
@@ -142,24 +141,24 @@ def test_hospital_fleets_dependency_flow(tmp_path, capsys):
     ops_xml = (root / "src/hospital_ops/package.xml").read_text(encoding="utf-8")
     for old, new in (
         ("move_base", "nav2_bringup"), ("dwa_local_planner", "dwb_core"), ("amcl", "nav2_amcl"),
-        ("gazebo_ros", "ros_gz_sim"), ("gazebo_msgs", "ros_gz_interfaces"),
+        ("gazebo_ros", "ros_gz_sim"), ("gazebo_msgs", "ros_gz_interfaces"), ("gazebo_plugins", "ros_gz_bridge"),
     ):
         assert f"<depend>{new}</depend>" in nav_xml and f"<depend>{old}</depend>" not in nav_xml
     assert "<depend>nav2_amcl</depend>" in ops_xml and "<depend>amcl</depend>" not in ops_xml
-    assert "<depend>gazebo_plugins</depend>" in nav_xml and f"<depend>{MADE_UP}</depend>" in nav_xml
+    assert f"<depend>{MADE_UP}</depend>" in nav_xml
     nav_cmake = (root / "src/hospital_nav/CMakeLists.txt").read_text(encoding="utf-8")
     assert "nav2_bringup" in nav_cmake and "move_base" not in nav_cmake
     assert "ros_gz_sim" in nav_cmake and "gazebo_ros" not in nav_cmake
-    assert "gazebo_plugins" in nav_cmake  # left unchanged, with a TODO
+    assert "ros_gz_bridge" in nav_cmake and "gazebo_plugins" not in nav_cmake
 
     todos = migration["data"]["todos"]
     renames = {t["ros1_name"]: t for t in todos if t["rule_id"] == "metadata.dependency_rename.package_xml"}
-    for name in ("move_base", "dwa_local_planner", "amcl", "gazebo_ros", "gazebo_msgs"):
+    for name in ("move_base", "dwa_local_planner", "amcl", "gazebo_ros", "gazebo_plugins", "gazebo_msgs"):
         assert renames[name]["ros2_target"] == RENAME_TABLE[name].ros2_target
         assert renames[name]["doc_url"] == RENAME_TABLE[name].doc_url
         assert RENAME_TABLE[name].doc_url in renames[name]["reason"]
     assert "tf" not in renames  # tf is a plain rename without a TODO
-    gazebo = [t for t in todos if t["rule_id"] == "metadata.gazebo_plugins"]
+    gazebo = [t for t in todos if t["ros1_name"] == "gazebo_plugins"]
     assert gazebo and all(t["doc_url"] == GAZEBO_PLUGINS_DOC_URL for t in gazebo)
     assert {t["source_path"] for t in gazebo} >= {
         "src/hospital_nav/package.xml", "src/hospital_nav/CMakeLists.txt"
@@ -172,7 +171,7 @@ def test_hospital_fleets_dependency_flow(tmp_path, capsys):
 
     log = json.loads((root / "migration/logs/build.json").read_text(encoding="utf-8"))
     expected = [
-        ("hospital_nav", "gazebo_plugins"), ("hospital_nav", MADE_UP), ("hospital_nav", "nav2_bringup"),
+        ("hospital_nav", MADE_UP), ("hospital_nav", "nav2_bringup"), ("hospital_nav", "ros_gz_bridge"),
         ("hospital_ops", MADE_UP), ("hospital_ops", "nav2_amcl"),
     ]
     # hospital_nav also declares nav2_amcl after migration (renamed from amcl).
