@@ -113,18 +113,18 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - In `tests/test_power_package.py`: the four files each contain the rule, all four library IDs, the word `jazzy` and the two unavailable-case lines; `open-dashboard` contains no Context7 text; the "Agent only" sentence is in `migrate-fleet`; the Open-RMF and `ros1_bridge` sentence is in `fill-fleet-profile` and `roll-out-fleet`; no library ID for Open-RMF or `ros1_bridge` appears anywhere; each added section follows the reporting limits (at most 5 bullets, no raw tool JSON)
     - _Requirements: 2.2, 2.3, 2.8, 2.9, 2.10, 2.11_
 
-- [ ] 7. README, end-to-end and guard tests
-  - [ ] 7.1 Document the snapshot and the offline guarantee in the README
+- [x] 7. README, end-to-end and guard tests
+  - [x] 7.1 Document the snapshot and the offline guarantee in the README
     - Add to `README.md` the Jazzy_Snapshot with its Snapshot_Date, the refresh command `uv run python dev/generate_jazzy_snapshot.py`, and a statement that `analyze`, `migrate` and `build` stay deterministic and offline; together with the Context7 section from task 1.2 the README then has all four required items
     - Add phrase assertions in `tests/test_power_package.py` (or `tests/test_packaging.py`) for the four items, including the snapshot date matching the packaged snapshot
     - _Requirements: 3.3, 8.2_
 
-  - [ ] 7.2 Write the `hospital_fleets`-shaped end-to-end test
+  - [x] 7.2 Write the `hospital_fleets`-shaped end-to-end test
     - Create `tests/test_jazzy_deps_e2e.py` (or extend `tests/test_fixture_migration_e2e.py`) with a fixture shaped like `example-fleets/hospital_fleets`: a package depending on `move_base`, `dwa_local_planner`, `amcl`, `gazebo_ros`, `gazebo_plugins`, `gazebo_msgs` and at least one name outside every table, shared by several robots
     - Run real `analyze` and `migrate` through `create_service_bundle` and check the Dependency_Table (every class present, robots listed), the renames, the TODO markers and the `incomplete` outcome; run `build` with a scripted runtime and check that the Missing_Keys_List in the result and in `build.json` contains every missing key of the fixture
     - _Requirements: 8.6, 8.10_
 
-  - [ ] 7.3 Write the guard tests for Context7, tool count and version
+  - [x] 7.3 Write the guard tests for Context7, tool count and version
     - Test that no module imported directly or transitively by `analyze`, `migrate` or `build` (import graph from the service entry points, CLI and MCP server wiring) contains a reference to Context7, and that the deterministic stages make no network call for what the snapshot or Rename_Table can answer
     - Test that the MCP server lists exactly 6 tools (fails for 5 or fewer and for 7 or more)
     - Test that the version is unchanged in `src/doctor_ros/__about__.py`, `plugin.json`, `mcp.json`, `skills/open-dashboard/SKILL.md` and the front matter of every skill, compared with the last committed value (for example through `git show HEAD:<path>`); do not modify `plugin.json`

@@ -122,6 +122,23 @@ def test_mcp_json_declares_exactly_doctor_ros_and_context7():
     assert len(config["mcpServers"]) == 2
 
 
+def test_readme_documents_snapshot_and_offline_guarantee():
+    from doctor_ros.resources import load_jazzy_snapshot
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "\n## Jazzy dependency snapshot\n" in readme
+    assert "`ros/rosdistro` jazzy release file and the noble rosdep keys" in readme
+    date = load_jazzy_snapshot().snapshot_date
+    assert f"The Snapshot Date is {date}." in readme
+    assert "uv run python dev/generate_jazzy_snapshot.py" in readme
+    assert 'a "jazzy dependencies" table' in readme
+    assert "rename table" in readme and "TODO marker" in readme
+    assert "lists all missing rosdep keys at once" in readme
+    assert "`analyze`, `migrate` and `build` stay deterministic and offline" in readme
+    assert "they never call Context7" in readme
+    assert "\n## Context7 documentation lookups\n" in readme
+
+
 def test_readme_has_context7_section_with_key_steps_and_rate_limit_pointer():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "\n## Context7 documentation lookups\n" in readme
