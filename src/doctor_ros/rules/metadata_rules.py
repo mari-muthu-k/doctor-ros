@@ -236,14 +236,23 @@ def _replace_command(text: str, command: str, replacement: str) -> str:
     return text[:start] + replacement + text[end:]
 
 
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split(".") if part.isdigit())
+
+
+def _cmake_code(text: str) -> str:
+    """CMake text with ``#`` line comments removed; ``#`` inside quoted strings is kept."""
+    return re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"|#[^\n]*', lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
+
+
 def _cmake_transform(source_path: str, source: str, package_name: str | None = None) -> StructuredRuleResult:
     if "ament_cmake" in source and re.search(r"(?m)^\s*ament_package\s*\(", source):
         return _result(_CMAKE_ID, source_path, source, source)
     if "catkin" not in source:
         return _result(_CMAKE_ID, source_path, source, source, "no supported catkin metadata was found")
     output = source
-    minimum = re.search(r"(?m)^\s*cmake_minimum_required\s*\(\s*VERSION\s+[^)]+\)", output)
-    if minimum:
+    minimum = re.search(r"(?m)^\s*cmake_minimum_required\s*\(\s*VERSION\s+([0-9][0-9.]*)[^)]*\)", output)
+    if minimum and _version_tuple(minimum.group(1)) < (3, 8):
         output = output[:minimum.start()] + "cmake_minimum_required(VERSION 3.8)" + output[minimum.end():]
     find = _balanced_command(output, "find_package")
     if not find or not find[1] or find[1][0] != "catkin":
@@ -365,7 +374,7 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
 
     if "ament_package(" not in output:
         output = output.rstrip() + "\n\nament_package()\n"
-    if "catkin" in output.lower() or "\x00" in output:
+    if "catkin" in _cmake_code(output).lower() or "\x00" in output:
         return _result(_CMAKE_ID, source_path, source, source, "unsupported catkin construct remains after deterministic conversion")
     return _result(_CMAKE_ID, source_path, source, output, extra_changes=_rename_changes(_RENAME_CMAKE_ID, source_path, renamed_names), extra_todos=_dependency_todos(_RENAME_CMAKE_ID, source_path, renamed_names))
 

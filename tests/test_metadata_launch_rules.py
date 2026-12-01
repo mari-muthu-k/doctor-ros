@@ -76,6 +76,26 @@ def test_cpp_cmake_links_targets_to_ros2_dependencies_and_own_interfaces():
     assert "include_directories(include)" in result.content
 
 
+_MINIMAL_CATKIN = """cmake_minimum_required(VERSION {version})
+project(demo)
+# scripts are installed with catkin_install_python elsewhere
+find_package(catkin REQUIRED COMPONENTS roscpp)
+catkin_package(CATKIN_DEPENDS roscpp)
+"""
+
+
+def test_cmake_comment_mentioning_catkin_does_not_block_conversion():
+    result = convert_cmake(_MINIMAL_CATKIN.format(version="3.0.2"), package_name="demo")
+    assert result.status == "changed"
+    assert "find_package(ament_cmake REQUIRED)" in result.content
+
+
+@pytest.mark.parametrize("version, expected", [("2.8.3", "3.8"), ("3.0.2", "3.8"), ("3.16", "3.16"), ("3.8", "3.8")])
+def test_cmake_minimum_is_raised_only_below_3_8(version, expected):
+    result = convert_cmake(_MINIMAL_CATKIN.format(version=version), package_name="demo")
+    assert f"cmake_minimum_required(VERSION {expected})" in result.content
+
+
 def test_python_cmake_installs_scripts_and_generates_actions():
     result = convert_cmake((PACKAGES[0] / "CMakeLists.txt").read_text(), package_name="python_fleet_bot")
     assert '"action/Deliver.action"' in result.content
