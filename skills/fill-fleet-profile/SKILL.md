@@ -4,7 +4,7 @@ description: "Fill the Doctor ROS fleet profile (migration/fleet/fleet-profile.y
 license: "Apache-2.0"
 metadata:
   author: "Doctor ROS contributors"
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Fill the fleet profile

@@ -4,7 +4,7 @@
     "doctor-ros": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["doctor-ros-mcp==1.1.0"]
+      "args": ["doctor-ros-mcp==1.1.1"]
     },
     "context7": {
       "type": "streamable-http",
