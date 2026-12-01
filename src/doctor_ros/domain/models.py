@@ -327,6 +327,11 @@ class TodoMarker:
     source_path: str
     reason: str
     robot_id: str | None = None
+    # Dependency rename markers also carry these as separate fields, so
+    # changes.json stays machine readable. They are omitted when unset.
+    ros1_name: str | None = None
+    ros2_target: str | None = None
+    doc_url: str | None = None
 
     def __post_init__(self) -> None:
         _non_empty(self.rule_id, "rule_id")
@@ -334,7 +339,11 @@ class TodoMarker:
         _non_empty(self.reason, "reason")
 
     def to_dict(self) -> dict[str, Any]:
-        return self.__dict__.copy()
+        data = self.__dict__.copy()
+        for key in ("ros1_name", "ros2_target", "doc_url"):
+            if data[key] is None:
+                del data[key]
+        return data
 
 
 @dataclass(frozen=True)

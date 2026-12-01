@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
 
@@ -99,6 +99,10 @@ class StructuredRuleResult:
     status: str
     reason: str | None = None
     robot_id: str | None = None
+    # Further changes of the same file, one per replacement (for example dependency renames).
+    extra_changes: tuple[MigrationChange, ...] = ()
+    # TODO markers of a converted file (dependency renames, gazebo_plugins).
+    extra_todos: tuple[TodoMarker, ...] = ()
 
     def __post_init__(self) -> None:
         if self.status not in {"changed", "unchanged", "todo"}:
@@ -130,9 +134,11 @@ class StructuredRuleResult:
         return RuleResult(
             self.content,
             self.status == "changed",
-            changes=(change,),
-            todos=(todo,) if todo is not None else (),
-            applied_rule_ids=(self.rule_id,),
+            changes=(change, *self.extra_changes),
+            todos=((todo,) if todo is not None else ()) + self.extra_todos,
+            applied_rule_ids=(self.rule_id, *dict.fromkeys(
+                item.rule_id for item in (*self.extra_changes, *self.extra_todos) if item.rule_id != self.rule_id
+            )),
         )
 
 
@@ -185,6 +191,11 @@ class MigrationRuleEngine:
                         result = StructuredRuleResult(
                             result.rule_id, result.source_path, result.output_path,
                             result.content, result.status, result.reason, robot_id,
+                            tuple(
+                                MigrationChange(c.rule_id, c.source_path, c.output_path, c.status, c.reason, robot_id)
+                                for c in result.extra_changes
+                            ),
+                            tuple(replace(t, robot_id=robot_id) for t in result.extra_todos),
                         )
                     return result.to_rule_result()
                 return result

@@ -18,28 +18,28 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Add phrase assertions in `tests/test_power_package.py` for the section heading, the rate-limit pointer and the "never stored in this repository" statement
     - _Requirements: 1.4, 1.5, 8.2_
 
-- [ ] 2. Rename table, `package.xml`/`CMakeLists.txt` hook and TODO markers
-  - [ ] 2.1 Create the Rename_Table module
+- [x] 2. Rename table, `package.xml`/`CMakeLists.txt` hook and TODO markers
+  - [x] 2.1 Create the Rename_Table module
     - Create `src/doctor_ros/rules/jazzy_rename.py` with the frozen `RenameEntry` dataclass, `RENAME_TABLE` with the nine entries from the design (`config_rename` False only for `tf`) and `GAZEBO_PLUGINS_DOC_URL`
     - Add a table well-formedness check helper that reports the ROS 1 name and the missing field when a Config_Rename has no ROS 2 target or no documentation URL
     - Tests in `tests/test_jazzy_rename.py`: the nine required entries exist, every URL starts with `https://`, the eight Config_Renames are flagged and `tf` is not, no entry names a parameter, launch or plugin file, a table entry with a missing field is reported with its name and field
     - _Requirements: 5.1, 5.2, 5.4, 6.2, 6.8_
 
-  - [ ] 2.2 Hook the Rename_Table into the `package.xml` and `CMakeLists.txt` rewrites
+  - [x] 2.2 Hook the Rename_Table into the `package.xml` and `CMakeLists.txt` rewrites
     - In `src/doctor_ros/rules/metadata_rules.py`, make `_ros2_dependency` consult `RENAME_TABLE` before `_ROS2_DEPENDENCIES`, so `_package_transform` and `_cmake_transform` rewrite renamed names once per dependency tag type and once per `find_package` list
     - Emit one change per replacement with the new Rule IDs `metadata.dependency_rename.package_xml` and `metadata.dependency_rename.cmake_find_package`
     - Leave names outside the table byte-identical, in the same position and order; leave an unreadable or unparsable file unchanged with the existing parser-failure diagnostic and no replacement
     - Tests in `tests/test_jazzy_rename_migrate.py`: each of the nine renames in `package.xml` and in `CMakeLists.txt`, a target written once per tag type or `find_package` list, other names untouched and in place, unreadable file left unchanged, no Nav2, launch or Gazebo file created or modified
     - _Requirements: 5.3, 5.6, 5.7, 6.7_
 
-  - [ ] 2.3 Add Config_Rename and `gazebo_plugins` TODO markers
+  - [x] 2.3 Add Config_Rename and `gazebo_plugins` TODO markers
     - In the same transforms, add one TODO_Marker per distinct Rule ID, file path and ROS 1 name for each Config_Rename, with Rule ID, file path, ROS 1 name, ROS 2 target and documentation URL; use a per-call set guard
     - Add the `gazebo_plugins` check (exact name, not in `RENAME_TABLE`): leave the file unchanged for that name and add one TODO_Marker with `GAZEBO_PLUGINS_DOC_URL` and the Rule ID `metadata.gazebo_plugins`; no other unmapped name gets a TODO
     - Write the TODO text as exactly one sentence, at most 200 characters including the documentation URL, phrased as a manual port and never as an automatic port; the design draft concatenates a ~140 character URL, so choose wording that fits or shorten it, and keep exactly one sentence
     - Tests in `tests/test_jazzy_rename_migrate.py`: one TODO per distinct Rule ID, file and name with all five fields, each TODO text is one sentence and at most 200 characters for every table entry (including the longest URL), no instruction to port automatically, `gazebo_plugins` case, names without an entry get no TODO, any TODO gives outcome `incomplete` and a listing in the TODO Markers section of `migration/changes.md`
     - _Requirements: 6.1, 6.3, 6.4, 6.5, 6.6, 6.8_
 
-  - [ ] 2.4 Write the second-run idempotence test for `migrate`
+  - [x] 2.4 Write the second-run idempotence test for `migrate`
     - Run `migrate` twice on a fixture with a mix of Rename_Table names and other names and check the second run changes no file and records zero rename changes
     - Add the property-based test with `hypothesis`, written as a regular test in the same file, `@settings(max_examples=100, deadline=None)`, docstring tag `Feature: 11-jazzy-deps, Property 3: A second migrate run changes nothing`, generating `package.xml` and `CMakeLists.txt` with an arbitrary mix of Rename_Table names and other names
     - _Requirements: 5.5, 8.6, 8.11_
