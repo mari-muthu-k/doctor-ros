@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +11,7 @@ from doctor_ros.domain.branches import InvalidBranchName, validate_branch_name
 from doctor_ros.domain.models import Diagnostic, SetupRequest, SetupResult, SetupState, StageContext
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository, layout_of
-from doctor_ros.ports.state_store import FilesystemStateStore, StateStore, state_store_for
+from doctor_ros.ports.state_store import FilesystemStateStore, GitStateStore, StateStore, state_store_for
 from doctor_ros.ports.git_layout import RepositoryNotFound
 from doctor_ros.services.repository import missing_repository_diagnostic, subfolder_confirmation
 
@@ -150,6 +152,35 @@ class SetupService:
             )
         return tuple(diagnostics)
 
+    def _back_up_stale_record(self, state: SetupState) -> str | None:
+        """Move ``.git/doctor-ros/fleets/<fleet>-<id>`` to ``.git/doctor-ros-backup/<fleet>-<id>-<date>``.
+
+        Only a fleet-folder record is moved; it holds nothing but that fleet's
+        state. Returns the one-line note for the result, or None when nothing
+        was moved (the caller then reports the missing branch as before).
+        """
+        store = self.state_store
+        if not isinstance(store, GitStateStore) or not store.layout.is_subfolder:
+            return None
+        record = store.path.parent
+        if not record.is_dir():
+            return None
+        backups = store.layout.common_dir / "doctor-ros-backup"
+        target = backups / f"{record.name}-{date.today().isoformat()}"
+        suffix = 2
+        while target.exists():
+            target = backups / f"{record.name}-{date.today().isoformat()}-{suffix}"
+            suffix += 1
+        try:
+            backups.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(record), str(target))
+        except OSError:
+            return None
+        return (
+            f"the recorded migration branch {state.migration_branch} no longer exists; "
+            f"moved its record to {target} and started fresh"
+        )
+
     def prepare(self, request: SetupRequest) -> SetupResult:
         if request.branch is not None:
             try:
@@ -249,6 +280,14 @@ class SetupService:
         # when the operator invokes setup while checked out on the source branch.
         # The default branch is special: an existing record may authorize reuse
         # only when Doctor ROS explicitly created it.
+        # A fleet record whose migration branch no longer exists is moved aside
+        # and setup starts fresh.
+        stale_note: str | None = None
+        if existing_state is not None and existing_state.migration_branch not in snapshot.local_branches:
+            stale_note = self._back_up_stale_record(existing_state)
+            if stale_note is not None:
+                existing_state = None
+
         if existing_state is not None and not (
             existing_state.migration_branch == self.DEFAULT_BRANCH
             and not existing_state.doctor_ros_created_branch
@@ -371,12 +410,15 @@ class SetupService:
                 committed=False,
             )
 
+        data: dict[str, Any] = {"state": state.to_dict(), "commit": self.git.head_commit()}
+        if stale_note is not None:
+            data["stale_record_moved"] = stale_note
         return SetupResult(
             outcome="success",
             diagnostics=(),
             migration_branch=selected_branch,
             committed=True,
-            data={"state": state.to_dict(), "commit": self.git.head_commit()},
+            data=data,
             context=self._context(state),
         )
 

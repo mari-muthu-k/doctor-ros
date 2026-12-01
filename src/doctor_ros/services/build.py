@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from difflib import unified_diff
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from importlib.resources import as_file
 
@@ -34,7 +34,12 @@ from doctor_ros.ports.process import ProcessResult, ProcessRunner
 from doctor_ros.resources import bundled_resource
 from doctor_ros.domain.paths import normalize_repository_relative_path
 from .images import ImagePreparer
-from .missing_keys import MissingRosdepKey, parse_missing_keys, read_workspace_manifests
+from .missing_keys import (
+    MissingRosdepKey,
+    parse_missing_keys,
+    read_runtime_only_keys,
+    read_workspace_manifests,
+)
 from .migration import MigrationService
 from .staging import StageCommitter
 
@@ -471,6 +476,7 @@ class BuildService:
         output_mode: str,
         timeout: float | None,
         resolve_gate: Callable[[ProcessResult], bool] | None = None,
+        skip_keys: Callable[[ProcessResult], Sequence[str]] | None = None,
     ) -> tuple[ProcessResult, ProcessResult]:
         try:
             return runtime.run_build(
@@ -481,6 +487,7 @@ class BuildService:
                 output_mode=output_mode,
                 timeout=timeout,
                 resolve_gate=resolve_gate,
+                skip_keys=skip_keys,
             )
         except TypeError:
             return runtime.run_build(image, layout, environment)
@@ -493,7 +500,7 @@ class BuildService:
         if resolve is None:
             return None, "the container runtime did not run the rosdep resolve step"
         try:
-            keys = parse_missing_keys(resolve, read_workspace_manifests(mount))
+            keys = parse_missing_keys(resolve, read_workspace_manifests(mount), read_runtime_only_keys(mount))
         except Exception as exc:  # unreadable workspace; fall back to the normal path
             return None, f"the rosdep resolve output could not be checked: {exc}"
         if keys is None:
@@ -501,6 +508,21 @@ class BuildService:
                 return None, "the rosdep resolve step did not complete"
             return None, "the rosdep resolve output could not be matched to the workspace packages"
         return keys, None
+
+    @staticmethod
+    def _blocking(keys: list[MissingRosdepKey] | None) -> list[MissingRosdepKey]:
+        """Missing keys that colcon needs; runtime-only keys do not block the build."""
+        return [item for item in keys or () if not item.runtime_only]
+
+    @staticmethod
+    def _runtime_gaps(keys: list[MissingRosdepKey] | None) -> list[str]:
+        """Rosdep keys skipped by ``rosdep install`` because only runtime needs them.
+
+        A key also used at build time by another package is not a runtime gap;
+        it blocks the build instead.
+        """
+        blocking = {item.rosdep_key for item in BuildService._blocking(keys)}
+        return sorted({item.rosdep_key for item in keys or () if item.runtime_only} - blocking)
 
     def _write_log(self, payload: Mapping[str, Any]) -> Diagnostic | None:
         try:
@@ -648,7 +670,9 @@ class BuildService:
                                 configuration.output_mode,
                                 self.timeout,
                                 # False stops the runtime before rosdep install and colcon.
-                                lambda resolved: not self._missing_keys(resolved, mount)[0],
+                                lambda resolved: not self._blocking(self._missing_keys(resolved, mount)[0]),
+                                # Runtime-only missing keys are skipped by rosdep install.
+                                lambda resolved: self._runtime_gaps(self._missing_keys(resolved, mount)[0]),
                             )
                             rosdep, colcon = run[0], run[1]
                             resolve = getattr(run, "resolve", None)
@@ -662,7 +686,7 @@ class BuildService:
                             break
 
                         missing, unavailable_reason = self._missing_keys(resolve, mount)
-                        if missing:
+                        if self._blocking(missing):
                             listed = [item.to_dict() for item in missing]
                             build_runs.append({
                                 "attempt": len(build_runs),
@@ -685,6 +709,17 @@ class BuildService:
                         else:
                             payload.pop("missing_keys_unavailable", None)
                             payload.pop("reason", None)
+                        runtime_gaps = self._runtime_gaps(missing)
+                        if runtime_gaps:
+                            payload["missing_keys"] = [item.to_dict() for item in missing or ()]
+                            payload["runtime_gaps"] = runtime_gaps
+                            if not any(item.code == "runtime_rosdep_keys_skipped" for item in diagnostics):
+                                diagnostics.append(self._diagnostic(
+                                    "runtime_rosdep_keys_skipped",
+                                    f"{len(runtime_gaps)} runtime-only rosdep key(s) are not available and were skipped; "
+                                    "the packages build but these dependencies are missing at runtime.",
+                                    cause=", ".join(runtime_gaps),
+                                ))
 
                         run_number = len(build_runs)
                         build_runs.append({
@@ -768,8 +803,14 @@ class BuildService:
                             diagnostics.append(pre_retry_failure)
                             break
 
-        if diagnostics:
-            outcome = "incomplete" if any(item.code == "dependency_resolution_failed" for item in diagnostics) else "failure"
+        # Skipped runtime-only keys alone make the build incomplete, never a success.
+        problems = [item for item in diagnostics if item.code != "runtime_rosdep_keys_skipped"]
+        if any(item.code == "dependency_resolution_failed" for item in problems):
+            outcome = "incomplete"
+        elif problems:
+            outcome = "failure"
+        elif diagnostics:
+            outcome = "incomplete"
         else:
             outcome = "success"
         payload["outcome"] = outcome

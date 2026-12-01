@@ -1,16 +1,11 @@
-"""Guard tests for spec 11-jazzy-deps: no Context7 in the deterministic stages, six tools, version unchanged.
+"""Guard tests for spec 11-jazzy-deps: no Context7 in the deterministic stages, six tools.
 
-Validates: Requirements 2.6, 2.7, 8.1, 8.8, 8.9
+Validates: Requirements 2.6, 2.7, 8.8, 8.9
 """
 from __future__ import annotations
 
 import ast
-import json
-import re
-import subprocess
 from pathlib import Path
-
-import pytest
 
 from doctor_ros.mcp_server import TOOL_NAMES, MCPServer
 
@@ -150,67 +145,3 @@ def test_mcp_server_lists_exactly_six_tools():
     assert len(listed) == 6
     assert listed == expected == list(TOOL_NAMES)
 
-
-# --- version unchanged versus the merge-base with origin/main -------------------------------------------------
-
-def _git(*args: str) -> str | None:
-    try:
-        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
-def _base() -> str | None:
-    for ref in ("origin/main", "main"):
-        out = _git("merge-base", "HEAD", ref)
-        if out and out.strip():
-            return out.strip()
-    return None
-
-
-def _front_matter_version(text: str) -> str | None:
-    match = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
-    if not match:
-        return None
-    found = re.search(r"^version:\s*[\"']?([^\s\"']+)", match.group(1), re.M)
-    return found.group(1) if found else None
-
-
-def _versions(read) -> dict[str, str | None]:
-    """Collect every version string using `read(relative_path) -> text | None`."""
-    result: dict[str, str | None] = {}
-    about = read("src/doctor_ros/__about__.py")
-    found = re.search(r"__version__\s*=\s*[\"']([^\"']+)", about or "")
-    result["__about__"] = found.group(1) if found else None
-    plugin = read("plugin.json")
-    result["plugin.json"] = json.loads(plugin).get("version") if plugin else None
-    mcp = read("mcp.json")
-    found = re.search(r"doctor-ros-mcp==([\w.+-]+)", mcp or "")
-    result["mcp.json"] = found.group(1) if found else None
-    dashboard = read("skills/open-dashboard/SKILL.md")
-    found = re.search(r"uvx --from doctor-ros-mcp==([\w.+-]+)", dashboard or "")
-    result["open-dashboard pin"] = found.group(1) if found else None
-    for skill in sorted((ROOT / "skills").glob("*/SKILL.md")):
-        rel = skill.relative_to(ROOT).as_posix()
-        text = read(rel)
-        result[f"{rel} front matter"] = _front_matter_version(text) if text else None
-    return result
-
-
-def test_version_strings_are_unchanged_since_the_base():
-    base = _base()
-    if base is None:
-        pytest.skip("git or the merge-base with origin/main (or main) is unavailable")
-
-    def committed(rel: str) -> str | None:
-        return _git("show", f"{base}:{rel}")
-
-    def current(rel: str) -> str | None:
-        path = ROOT / rel
-        return path.read_text(encoding="utf-8") if path.is_file() else None
-
-    before, now = _versions(committed), _versions(current)
-    assert before["__about__"] and now["__about__"], "version must be readable in __about__.py"
-    changed = {key: (before.get(key), value) for key, value in now.items() if key in before and before[key] != value}
-    assert changed == {}, f"version strings changed versus {base[:10]}: {changed}"

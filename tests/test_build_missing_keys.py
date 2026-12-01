@@ -133,3 +133,87 @@ def test_resolve_step_needs_no_network():
 
     assert "rosdep update" not in ROSDEP_RESOLVE_COMMAND
     assert "curl" not in ROSDEP_RESOLVE_COMMAND and "wget" not in ROSDEP_RESOLVE_COMMAND
+
+
+class SkipRecordingRuntime(GatedRuntime):
+    """Also records the keys the build service asks rosdep install to skip."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.skipped: list[tuple[str, ...]] = []
+
+    def run_build(self, image, layout, env, resolve_gate=None, skip_keys=None, **kwargs):
+        resolve = self.resolves[min(self.calls, len(self.resolves) - 1)]
+        if skip_keys is not None and resolve is not None:
+            self.skipped.append(tuple(skip_keys(resolve)))
+        return super().run_build(image, layout, env, resolve_gate=resolve_gate, **kwargs)
+
+
+def _runtime_workspace(root: Path) -> None:
+    folder = root / "src" / "hospital_world"
+    folder.mkdir(parents=True)
+    (folder / "package.xml").write_text(
+        '<package format="3"><name>hospital_world</name>'
+        "<depend>std_msgs</depend>"
+        "<exec_depend>aws_robomaker_hospital_world</exec_depend>"
+        "</package>\n",
+        encoding="utf-8",
+    )
+
+
+def test_runtime_only_missing_key_is_skipped_and_colcon_runs(tmp_path):
+    _runtime_workspace(tmp_path)
+    runtime = SkipRecordingRuntime([_resolve("aws_robomaker_hospital_world")])
+    result, payload = _build(tmp_path, runtime)
+
+    assert runtime.colcon_runs == 1 and runtime.rosdep_installs == 1
+    assert runtime.skipped == [("aws_robomaker_hospital_world",)]
+    assert payload["missing_keys"] == [
+        {"package": "hospital_world", "rosdep_key": "aws_robomaker_hospital_world", "runtime_only": True},
+    ]
+    assert payload["runtime_gaps"] == ["aws_robomaker_hospital_world"]
+    assert result.data["missing_keys"] == payload["missing_keys"]
+    # colcon passed, but a key was skipped: the workspace is not complete at runtime.
+    assert result.outcome == "incomplete" and payload["outcome"] == "incomplete"
+
+
+def test_runtime_only_skip_with_failing_colcon_is_failure(tmp_path):
+    _runtime_workspace(tmp_path)
+    runtime = SkipRecordingRuntime([_resolve("aws_robomaker_hospital_world")], colcon_results=[(1, "compiler error")])
+    result, payload = _build(tmp_path, runtime)
+    assert runtime.colcon_runs == 1
+    assert result.outcome == "failure"
+    assert payload["missing_keys"][0]["runtime_only"] is True
+
+
+def test_build_time_missing_key_still_stops_the_build(tmp_path):
+    _runtime_workspace(tmp_path)
+    (tmp_path / "src" / "hospital_world" / "package.xml").write_text(
+        '<package format="3"><name>hospital_world</name>'
+        "<build_depend>ghost_lib</build_depend>"
+        "<exec_depend>aws_robomaker_hospital_world</exec_depend>"
+        "</package>\n",
+        encoding="utf-8",
+    )
+    runtime = SkipRecordingRuntime([_resolve("ghost_lib", "aws_robomaker_hospital_world")])
+    result, payload = _build(tmp_path, runtime)
+    assert runtime.colcon_runs == 0 and runtime.rosdep_installs == 0
+    assert result.outcome == "failure"
+    assert [(i["rosdep_key"], i.get("runtime_only", False)) for i in payload["missing_keys"]] == [
+        ("aws_robomaker_hospital_world", True), ("ghost_lib", False),
+    ]
+
+
+def test_docker_runtime_passes_skip_keys_to_rosdep_install(tmp_path):
+    from doctor_ros.ports.containers import DockerRuntime
+    from doctor_ros.services.build import WorkspaceLayoutDetector
+    from test_build import ContainerRecordingRunner, package
+
+    package(tmp_path)
+    runner = ContainerRecordingRunner()
+    DockerRuntime(runner).run_build(
+        "custom:jazzy", WorkspaceLayoutDetector(tmp_path).detect(tmp_path), {}, workspace_mount=tmp_path,
+        skip_keys=lambda resolve: ("aws_robomaker_hospital_world", "odd;key"),
+    )
+    install = next(argv[-1] for argv, _ in runner.calls if "rosdep install" in argv[-1])
+    assert "--skip-keys 'aws_robomaker_hospital_world odd;key'" in install

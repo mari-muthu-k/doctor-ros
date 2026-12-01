@@ -219,7 +219,13 @@ class AnalysisService:
             state = self.setup_service.load_state()
         except Exception as exc:
             return None, (self._diagnostic("invalid_state_file", "the authoritative migration state is invalid.", path=self._state_display_path(), cause=str(exc)),), False, None
-        if state is None:
+        # A record whose migration branch was deleted goes through setup, which
+        # moves the record aside and starts fresh.
+        try:
+            stale = state is not None and state.migration_branch not in self.git.local_branches()
+        except Exception:  # unreadable branches: keep the existing path, which reports it
+            stale = False
+        if state is None or stale:
             setup = self.setup_service.prepare(
                 SetupRequest(
                     request.repository_root,
@@ -229,7 +235,7 @@ class AnalysisService:
             )
             if not setup.succeeded or setup.context is None:
                 return None, setup.diagnostics, False, setup
-            return setup.context, (), True, None
+            return setup.context, (), True, setup
         try:
             return StageContextLoader(self.filesystem, self._state_store()).load(request.repository_root), (), True, None
         except StageContextError as exc:
@@ -1030,6 +1036,10 @@ class AnalysisService:
             # A write failure may have left one or more artifacts; StageCommitter
             # is still invoked so existing artifacts and pending fixes are kept.
         commit = self.stage_committer.commit(context, "analyze", outcome, _ANALYSIS_ARTIFACTS)
+        # Reported in the result only; analysis.json is already written.
+        stale_note = (getattr(setup_result, "data", None) or {}).get("stale_record_moved")
+        if stale_note:
+            payload["stale_record_moved"] = stale_note
         diagnostics = tuple(state.diagnostics) + tuple(commit.diagnostics)
         if not commit.committed:
             return AnalysisResult("failure", diagnostics, context.migration_branch, False, payload, fleet, tuple(payload["inventory"]))

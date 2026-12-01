@@ -16,7 +16,7 @@ from typing import Callable
 from doctor_ros.domain.models import MigrationChange, TodoMarker
 
 from .engine import RuleSpec, StructuredRuleResult
-from .jazzy_rename import GAZEBO_PLUGINS_DOC_URL, RENAME_TABLE, RenameEntry
+from .jazzy_rename import RENAME_TABLE, RenameEntry
 
 
 _PACKAGE_ID = "metadata.package_format_3"
@@ -43,24 +43,23 @@ def _rename_changes(rule_id: str, path: str, names: list[str]) -> tuple[Migratio
     return tuple(MigrationChange(rule_id, path, path, "changed") for name in names if name in RENAME_TABLE)
 
 
-_GAZEBO_PLUGINS_ID = "metadata.gazebo_plugins"
-
 
 def _rename_todo_text(entry: RenameEntry) -> str:
     # One sentence, no period before the URL; the URL ends the text.
+    if entry.ros1_name == "gazebo_plugins":
+        return (
+            f"{entry.ros2_target} replaces gazebo_plugins; port libgazebo_ros_*.so plugins in URDF/SDF "
+            f"to gz-sim system plugins manually, see {entry.doc_url}"
+        )
     return f"{entry.ros2_target} replaces {entry.ros1_name}; port its config manually, see {entry.doc_url}"
 
 
-def _gazebo_plugins_todo_text() -> str:
-    return f"gazebo_plugins needs a manual port, see {GAZEBO_PLUGINS_DOC_URL}"
-
-
 def _dependency_todos(rename_rule_id: str, path: str, names: list[str]) -> tuple[TodoMarker, ...]:
-    """One TODO per distinct (rule id, path, ROS 1 name) for Config_Renames, plus gazebo_plugins.
+    """One TODO per distinct (rule id, path, ROS 1 name) for Config_Renames.
 
-    ``gazebo_plugins`` is only reported here, where the file is converted. A file
-    that already is format 3 / ament_cmake returns early and gets no TODO, like
-    it gets no renames.
+    TODOs are only reported here, where the file is converted. A file that
+    already is format 3 / ament_cmake returns early and gets no TODO, like it
+    gets no renames.
     """
     markers: list[TodoMarker] = []
     seen: set[tuple[str, str, str]] = set()
@@ -74,15 +73,6 @@ def _dependency_todos(rename_rule_id: str, path: str, names: list[str]) -> tuple
             markers.append(TodoMarker(
                 rename_rule_id, path, _rename_todo_text(entry),
                 ros1_name=name, ros2_target=entry.ros2_target, doc_url=entry.doc_url,
-            ))
-        elif name == "gazebo_plugins" and name not in RENAME_TABLE:
-            key = (_GAZEBO_PLUGINS_ID, path, name)
-            if key in seen:
-                continue
-            seen.add(key)
-            markers.append(TodoMarker(
-                _GAZEBO_PLUGINS_ID, path, _gazebo_plugins_todo_text(),
-                ros1_name=name, doc_url=GAZEBO_PLUGINS_DOC_URL,
             ))
     return tuple(markers)
 
@@ -140,25 +130,26 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
     exports = [child for child in children if child.tag.rsplit("}", 1)[-1] == "export"]
     if any(item.tag.rsplit("}", 1)[-1] == "build_type" for export in exports for item in export):
         return _result(_PACKAGE_ID, source_path, source, source, "package.xml already declares an export build_type; choose the ROS 2 build type manually")
-    ros1_dependencies = [
-        (child.text or "").strip()
+    tagged_dependencies = [
+        (child.tag.rsplit("}", 1)[-1], (child.text or "").strip())
         for child in children
         if child.tag.rsplit("}", 1)[-1] in _DEPENDENCY_TAGS and (child.text or "").strip()
     ]
-    test_dependencies = {
-        (child.text or "").strip()
-        for child in children
-        if child.tag.rsplit("}", 1)[-1] == "test_depend"
-    }
+    ros1_dependencies = [name for _, name in tagged_dependencies]
+    test_dependencies = {name for tag, name in tagged_dependencies if tag == "test_depend"}
     uses_cpp = "roscpp" in ros1_dependencies
     generates_interfaces = "message_generation" in ros1_dependencies or "message_runtime" in ros1_dependencies
-    dependencies: list[str] = []
-    for name in ros1_dependencies:
-        if name in test_dependencies:
+    # Each dependency keeps its ROS 1 tag kind (exec_depend stays exec_depend).
+    dependencies: list[tuple[str, str]] = []
+    for tag, name in tagged_dependencies:
+        if tag == "test_depend" or name in test_dependencies:
             continue
         mapped = _ros2_dependency(name, uses_cpp)
-        if mapped is not None and mapped not in dependencies:
-            dependencies.append(mapped)
+        if mapped is not None and (tag, mapped) not in dependencies:
+            dependencies.append((tag, mapped))
+    # <depend> already covers build, build_export and exec; drop narrower duplicates.
+    full = {name for tag, name in dependencies if tag == "depend"}
+    dependencies = [(tag, name) for tag, name in dependencies if tag == "depend" or name not in full]
 
     def element(tag: str, text: str | None = None) -> ET.Element:
         node = ET.Element(tag)
@@ -169,7 +160,7 @@ def _package_transform(source_path: str, source: str, package_name: str | None =
     rebuilt.append(element("buildtool_depend", "ament_cmake"))
     if generates_interfaces:
         rebuilt.append(element("buildtool_depend", "rosidl_default_generators"))
-    rebuilt.extend(element("depend", name) for name in dependencies)
+    rebuilt.extend(element(tag, name) for tag, name in dependencies)
     for name in sorted(test_dependencies):
         mapped = _ros2_dependency(name, uses_cpp)
         if mapped is not None:
@@ -236,14 +227,23 @@ def _replace_command(text: str, command: str, replacement: str) -> str:
     return text[:start] + replacement + text[end:]
 
 
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split(".") if part.isdigit())
+
+
+def _cmake_code(text: str) -> str:
+    """CMake text with ``#`` line comments removed; ``#`` inside quoted strings is kept."""
+    return re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"|#[^\n]*', lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
+
+
 def _cmake_transform(source_path: str, source: str, package_name: str | None = None) -> StructuredRuleResult:
     if "ament_cmake" in source and re.search(r"(?m)^\s*ament_package\s*\(", source):
         return _result(_CMAKE_ID, source_path, source, source)
     if "catkin" not in source:
         return _result(_CMAKE_ID, source_path, source, source, "no supported catkin metadata was found")
     output = source
-    minimum = re.search(r"(?m)^\s*cmake_minimum_required\s*\(\s*VERSION\s+[^)]+\)", output)
-    if minimum:
+    minimum = re.search(r"(?m)^\s*cmake_minimum_required\s*\(\s*VERSION\s+([0-9][0-9.]*)[^)]*\)", output)
+    if minimum and _version_tuple(minimum.group(1)) < (3, 8):
         output = output[:minimum.start()] + "cmake_minimum_required(VERSION 3.8)" + output[minimum.end():]
     find = _balanced_command(output, "find_package")
     if not find or not find[1] or find[1][0] != "catkin":
@@ -365,7 +365,7 @@ def _cmake_transform(source_path: str, source: str, package_name: str | None = N
 
     if "ament_package(" not in output:
         output = output.rstrip() + "\n\nament_package()\n"
-    if "catkin" in output.lower() or "\x00" in output:
+    if "catkin" in _cmake_code(output).lower() or "\x00" in output:
         return _result(_CMAKE_ID, source_path, source, source, "unsupported catkin construct remains after deterministic conversion")
     return _result(_CMAKE_ID, source_path, source, output, extra_changes=_rename_changes(_RENAME_CMAKE_ID, source_path, renamed_names), extra_todos=_dependency_todos(_RENAME_CMAKE_ID, source_path, renamed_names))
 
