@@ -117,10 +117,7 @@ def _get(port: int, path: str) -> tuple[int, str]:
 
 
 def _expected(location: Path, fleets) -> set[str]:
-    expected = {"my_hospital_fleet"}
-    if (location / "hospital_fleets").is_dir():
-        expected.add("hospital_fleets")
-    return expected
+    return {"hospital_fleets"}
 
 
 def test_scanner_finds_expected_fleets_with_distinct_ids(location, fleets):
