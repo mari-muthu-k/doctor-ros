@@ -156,6 +156,9 @@ class LaunchContext:
     # Robot description file name (for example medical_bot.urdf.xacro) -> workspace path of its
     # generated ros_gz_bridge YAML. A spawn of that description gets a parameter_bridge node.
     bridge_files: Mapping[str, str] = field(default_factory=dict)
+    # Names of the Source_Table packages the Fleet depends on; the Docker converter adds the
+    # ``vcs import`` step for ``fleet.repos`` only when there are some.
+    vendored_packages: frozenset[str] = frozenset()
 
 
 class _Converter:

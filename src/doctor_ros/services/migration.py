@@ -169,6 +169,7 @@ class MigrationService:
             self.filesystem.read_text, roots, frozenset(launch_files), use_sim_time,
             provided_models=self._provided_models(paths),
             bridge_files=self._bridge_files(paths, roots, package_of),
+            vendored_packages=frozenset(item.name for item in self._vendored_dependencies(paths)),
         )
 
     def _provided_models(self, paths: tuple[str, ...]) -> frozenset[str]:
