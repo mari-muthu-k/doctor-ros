@@ -102,14 +102,14 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Tests in `tests/test_build_missing_keys.py` with a scripted runtime: non-empty list skips colcon and the same list is in `build.json` and the result, fallback records the reason and still runs the existing path, empty list runs colcon and the existing fixes unchanged, no network is needed for the resolve step
     - _Requirements: 7.1, 7.2, 7.3, 7.6, 7.7_
 
-- [ ] 6. Skills and steering: Context7 lookup rule
-  - [ ] 6.1 Add the lookup rule to the three skills and the steering file
+- [x] 6. Skills and steering: Context7 lookup rule
+  - [x] 6.1 Add the lookup rule to the three skills and the steering file
     - Add the "Documentation lookups (Context7)" section from the design to `skills/migrate-fleet/SKILL.md`, `skills/fill-fleet-profile/SKILL.md`, `skills/roll-out-fleet/SKILL.md` and `dev.kiro/steering/doctor-ros-rules.md`: all three Lookup_Triggers, the four library IDs, the word `jazzy` in the question, no edit and an unchanged TODO marker with a one-line message when Context7 has no result or is unreachable, and the "Talking to the user" reporting limits
     - In `skills/migrate-fleet/SKILL.md`, state that Context7 is used only by the Agent and never by `analyze`, `migrate` or `build`, in the CLI or in the MCP server
     - In `skills/fill-fleet-profile/SKILL.md` and `skills/roll-out-fleet/SKILL.md`, state that documentation for Open-RMF and `ros1_bridge` is not on Context7 and list no library ID for either; leave `skills/open-dashboard/SKILL.md` and every skill version unchanged
     - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.8, 2.9, 2.10, 2.11_
 
-  - [ ] 6.2 Add the skill and steering tests
+  - [x] 6.2 Add the skill and steering tests
     - In `tests/test_power_package.py`: the four files each contain the rule, all four library IDs, the word `jazzy` and the two unavailable-case lines; `open-dashboard` contains no Context7 text; the "Agent only" sentence is in `migrate-fleet`; the Open-RMF and `ros1_bridge` sentence is in `fill-fleet-profile` and `roll-out-fleet`; no library ID for Open-RMF or `ros1_bridge` appears anywhere; each added section follows the reporting limits (at most 5 bullets, no raw tool JSON)
     - _Requirements: 2.2, 2.3, 2.8, 2.9, 2.10, 2.11_
 

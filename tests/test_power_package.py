@@ -186,6 +186,71 @@ def test_every_skill_and_the_steering_file_have_the_talking_section():
         assert "doctor-ros-rules.md" in body, name
 
 
+CONTEXT7_HEADING = "\n## Documentation lookups (Context7)\n"
+LIBRARY_IDS = ("/ros2/ros2_documentation", "/ros-navigation/docs.nav2.org", "/gazebosim/docs",
+               "/ros-controls/ros2_control")
+CONTEXT7_FILES = {"steering": STEERING,
+                  **{name: ROOT / "skills" / name / "SKILL.md"
+                     for name in ("migrate-fleet", "fill-fleet-profile", "roll-out-fleet")}}
+AGENT_ONLY = "Only the Agent uses Context7, never `analyze`, `migrate` or `build`, in the CLI or the MCP server."
+NOT_ON_CONTEXT7 = "Docs for Open-RMF and `ros1_bridge` are not on Context7 (no library ID is listed)."
+
+
+def _context7_section(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    assert CONTEXT7_HEADING in text, path
+    section = text.split(CONTEXT7_HEADING, 1)[1]
+    return section.split("\n## ", 1)[0]
+
+
+@pytest.mark.parametrize("name", CONTEXT7_FILES)
+def test_context7_section_has_ids_jazzy_and_the_unavailable_rules(name):
+    section = _context7_section(CONTEXT7_FILES[name])
+    for library_id in LIBRARY_IDS:
+        assert f"`{library_id}`" in section, library_id
+    assert "jazzy" in section
+    assert "If there is no result or Context7 is unreachable, make no edit, leave the TODO marker, " \
+           "and say so in one line naming the item." in section
+
+
+@pytest.mark.parametrize("name", CONTEXT7_FILES)
+def test_context7_section_follows_the_reporting_limits(name):
+    section = _context7_section(CONTEXT7_FILES[name])
+    assert "Report each result in one line, at most 5 bullets" in section
+    assert "no raw tool JSON" in section
+    bullets = [line for line in section.splitlines() if re.match(r"\s*[-*] ", line)]
+    assert len(bullets) <= 5
+    assert "```" not in section and not re.search(r'^\s*[{\[]', section, re.MULTILINE)
+
+
+def test_open_dashboard_skill_has_no_context7_text():
+    body = (ROOT / "skills" / "open-dashboard" / "SKILL.md").read_text(encoding="utf-8")
+    assert "context7" not in body.lower()
+
+
+def test_agent_only_sentence_is_in_migrate_fleet():
+    assert AGENT_ONLY in _context7_section(CONTEXT7_FILES["migrate-fleet"])
+
+
+@pytest.mark.parametrize("name", ("fill-fleet-profile", "roll-out-fleet"))
+def test_open_rmf_and_ros1_bridge_are_marked_as_not_on_context7(name):
+    assert NOT_ON_CONTEXT7 in _context7_section(CONTEXT7_FILES[name])
+
+
+def test_no_library_id_exists_for_open_rmf_or_ros1_bridge():
+    files = [STEERING, ROOT / "mcp.json", *[ROOT / "skills" / n / "SKILL.md" for n in SKILLS]]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        ids = re.findall(r"`?(/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`?", _context7_ids_text(text))
+        for library_id in ids:
+            assert not re.search(r"rmf|bridge", library_id, re.IGNORECASE), (path, library_id)
+
+
+def _context7_ids_text(text: str) -> str:
+    """Only the library ID table cells, so that other paths in the files are not matched."""
+    return "\n".join(line for line in text.splitlines() if re.match(r"\|\s*[^|]+\|\s*`/[^`]+`\s*\|", line))
+
+
 def test_steering_rules_are_included_and_cover_the_key_rules():
     meta, body = _front_matter(STEERING)
     assert meta == {"inclusion": "always"}

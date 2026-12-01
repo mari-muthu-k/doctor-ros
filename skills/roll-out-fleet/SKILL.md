@@ -51,6 +51,19 @@ After the health window passes, set the robot's `navigation_stack` to `ros2_nav2
 
 `migration/deploy/demo/phases.json` lists the compose profiles of each phase: phase 0 is the current fleet, and each next phase switches one robot. Doctor ROS runs the demo only in its opt-in test (`uv run pytest -m fleet_demo`), which needs Docker or Podman with compose.
 
+## Documentation lookups (Context7)
+
+Before the first edit for a TODO marker that needs a ROS 2 replacement, a dependency that is `not on jazzy`, or an unclear ROS 1 name, query the `context7` server with the library ID of the matching area. Put `jazzy` in the question text (for example "configure the DWB controller on jazzy"); the Nav2 docs track rolling.
+
+| Area | Library ID |
+| --- | --- |
+| ROS 2 | `/ros2/ros2_documentation` |
+| Nav2 | `/ros-navigation/docs.nav2.org` |
+| Gazebo with `ros_gz` | `/gazebosim/docs` |
+| `ros2_control` | `/ros-controls/ros2_control` |
+
+Docs for Open-RMF and `ros1_bridge` are not on Context7 (no library ID is listed). If there is no result or Context7 is unreachable, make no edit, leave the TODO marker, and say so in one line naming the item. Report each result in one line, at most 5 bullets, with no recap of the lookups and no raw tool JSON.
+
 ## Talking to the user
 
 Follow "Talking to the user" in `dev.kiro/steering/doctor-ros-rules.md`: outcome in one line, at most 5 bullets, one question only when blocked. Example question:
