@@ -66,8 +66,8 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Add the test that every Rename_Table target is present in `snapshot.packages`; it fails and names each absent target
     - _Requirements: 3.3, 3.7, 5.2, 8.3, 8.4_
 
-- [ ] 4. Jazzy dependencies table in `analyze`
-  - [ ] 4.1 Implement the classifier and table builder
+- [x] 4. Jazzy dependencies table in `analyze`
+  - [x] 4.1 Implement the classifier and table builder
     - Create `src/doctor_ros/services/jazzy_dependencies.py` with `DependencyClass`, `DependencyRow`, `DependencyTable`, `classify` and `build_dependency_table` (first match wins: `workspace`, `renamed`, `on jazzy`, `system key`, `not on jazzy`)
     - Factor the manifest-name reader into `services/repository.py` so `AnalysisService` does not import `MigrationService`; keep the dependency tag set as a small literal in the service rather than importing a rules module
     - Rows are one per distinct `(package, dependency)` pair, sorted by package then dependency in Unicode code point order, with every package and robot of a shared dependency listed once, robots from `chart.packages.robot_packages`; counts per class (0 for empty classes) and the snapshot date, no wall-clock time
@@ -75,7 +75,7 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Add the property-based test with `hypothesis`, written as a regular test in the same file, `@settings(max_examples=100, deadline=None)`, docstring tag `Feature: 11-jazzy-deps, Property 2: Every dependency gets exactly one class`: for generated `package.xml` fixtures, table and snapshot, one row per distinct pair and exactly one class, the first that matches in order
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 8.6, 8.11_
 
-  - [ ] 4.2 Write the table into `analysis.md` and `analysis.json`
+  - [x] 4.2 Write the table into `analysis.md` and `analysis.json`
     - In `AnalysisService.analyze()`, after the inventory step, parse the dependency tags of every `package.xml` found, classify, and add the `jazzy_dependencies` field (`snapshot_date`, `counts`, `rows`) to the payload and a "## Jazzy dependencies" section (counts line and one table with columns Package, Dependency, Class, ROS 2 target, Robots) to `_markdown()`
     - If the snapshot is missing or a `package.xml` cannot be read or parsed, report an error naming the snapshot or the file, set outcome `failure`, and skip the artifact writers so any existing `analysis.md` and `analysis.json` stay unchanged
     - Tests in `tests/test_analyze_jazzy_dependencies.py`: table in both artifacts with the date and five counts, two runs on an unchanged repository give byte-identical content, a missing snapshot and an unparsable `package.xml` each give a non-zero outcome with the old files unchanged, existing analyze tests still pass
