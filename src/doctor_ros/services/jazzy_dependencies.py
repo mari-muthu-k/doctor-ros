@@ -7,14 +7,17 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Collection, Literal, Mapping
 
+from doctor_ros.data.vendored_sources import SOURCE_TABLE
 from doctor_ros.resources import JazzySnapshot
 # The table must agree with what migrate writes, so it uses migrate's mapping.
 from doctor_ros.rules.metadata_rules import _ros2_dependency
 from .repository import manifest_package_name
 
-DependencyClass = Literal["workspace", "renamed", "on jazzy", "system key", "not on jazzy"]
+DependencyClass = Literal["workspace", "vendored", "renamed", "on jazzy", "system key", "not on jazzy"]
 
-DEPENDENCY_CLASSES: tuple[DependencyClass, ...] = ("on jazzy", "renamed", "workspace", "system key", "not on jazzy")
+DEPENDENCY_CLASSES: tuple[DependencyClass, ...] = (
+    "on jazzy", "renamed", "workspace", "vendored", "system key", "not on jazzy",
+)
 
 # Small literal on purpose: analyze must not import a rules module for the tag set.
 _DEPENDENCY_TAGS = frozenset({
@@ -71,7 +74,10 @@ def classify(
     workspace: Collection[str] = (),
     uses_cpp: bool = False,
 ) -> DependencyClass:
-    """First match wins: workspace, renamed, on jazzy, system key, not on jazzy.
+    """First match wins: workspace, vendored, renamed, on jazzy, system key, not on jazzy.
+
+    "vendored" is a package of the Source_Table: it is built from pinned sources, so it is
+    never reported as "not on jazzy".
 
     ``workspace`` holds the names of the packages found in the analyzed repository.
     A package never counts as a workspace dependency of itself. "renamed" means
@@ -79,6 +85,8 @@ def classify(
     """
     if dependency != package and dependency in workspace:
         return "workspace"
+    if dependency in SOURCE_TABLE:
+        return "vendored"
     if _ros2_dependency(dependency, uses_cpp) != dependency:
         return "renamed"
     if dependency in snapshot.packages:

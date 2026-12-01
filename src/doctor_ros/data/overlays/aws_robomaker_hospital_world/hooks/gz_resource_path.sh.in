@@ -1,0 +1,19 @@
+# generated from doctor-ros overlay for aws_robomaker_hospital_world
+# Append the installed model directories to GZ_SIM_RESOURCE_PATH. Existing entries stay,
+# and a directory that is already listed is not added again.
+for _doctor_ros_dir in \
+  "$AMENT_CURRENT_PREFIX/share/aws_robomaker_hospital_world/models" \
+  "$AMENT_CURRENT_PREFIX/share/aws_robomaker_hospital_world/fuel_models"
+do
+  case ":${GZ_SIM_RESOURCE_PATH:-}:" in
+    *":$_doctor_ros_dir:"*) ;;
+    *)
+      if [ -z "${GZ_SIM_RESOURCE_PATH:-}" ]; then
+        export GZ_SIM_RESOURCE_PATH="$_doctor_ros_dir"
+      else
+        export GZ_SIM_RESOURCE_PATH="$GZ_SIM_RESOURCE_PATH:$_doctor_ros_dir"
+      fi
+      ;;
+  esac
+done
+unset _doctor_ros_dir

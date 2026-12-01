@@ -14,10 +14,12 @@ from doctor_ros.domain.models import (
     StageContext,
     TodoMarker,
 )
+from doctor_ros.data.vendored_sources import VendoredPackage, repos_file_text, vendored_in
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
+from .jazzy_dependencies import _dependency_names
 from .outcome import outcome as stage_outcome, scan_todo_markers
 from .repository import manifest_package_name
 from .staging import StageCommitter, StageContextError, StageContextLoader
@@ -110,6 +112,18 @@ class MigrationService:
             for path in self.filesystem.walk(".")
             if self._is_input(path)
         ))
+
+    def _vendored_dependencies(self, paths: Iterable[str]) -> tuple[VendoredPackage, ...]:
+        """Source_Table packages that any Fleet package.xml depends on."""
+        names: set[str] = set()
+        for path in paths:
+            if PurePosixPath(path).name.lower() != "package.xml":
+                continue
+            try:
+                names |= _dependency_names(self.filesystem.read_text(path))
+            except Exception:
+                continue  # an unparsable manifest is reported by the rules, not here
+        return vendored_in(names)
 
     def _package_names(self, paths: Iterable[str]) -> dict[str, str]:
         """Map each supported input to its nearest package manifest name."""
@@ -327,6 +341,21 @@ class MigrationService:
             if result.todos and outcome == "success":
                 outcome = "incomplete"
 
+        vendored = self._vendored_dependencies(paths)
+        if vendored:
+            try:
+                self.filesystem.write_text_atomic("fleet.repos", repos_file_text(vendored))
+                source_paths.add("fleet.repos")
+                changes.append(MigrationChange(
+                    "vendored.repos", "fleet.repos", "fleet.repos", "changed", None, effective_robot_id,
+                ))
+            except Exception as exc:
+                diagnostics.append(self._diagnostic(
+                    "repos_file_write_failed", "fleet.repos could not be written.",
+                    path="fleet.repos", cause=str(exc),
+                ))
+                outcome = "failure"
+
         # A file whose rules report TODOs again already counts them; other open markers are added.
         reported_paths = {item.source_path for item in todos}
         for marker in marker_todos:
@@ -355,6 +384,10 @@ class MigrationService:
             "todo_count": len(todos),
             "applications": applications,
             "applied_rule_ids": sorted(applied_ids),
+            "vendored": [
+                {"name": item.name, "class": "vendored", "git_url": item.git_url, "branch": item.branch, "commit": item.commit}
+                for item in vendored
+            ],
             "diagnostics": [item.to_dict() for item in diagnostics],
         }
         report_failure = self._write_reports(payload, None, context)
@@ -448,6 +481,10 @@ class MigrationService:
                 f"- `{change['source_path']}` -> `{change['output_path']}` "
                 f"(`{change['rule_id']}`, `{status}`){reason}"
             )
+        if payload.get("vendored"):
+            lines.extend(["", "## Vendored packages", ""])
+            for item in payload["vendored"]:
+                lines.append(f"- `{item['name']}` (vendored): {item['git_url']} at `{item['commit']}`, listed in `fleet.repos`")
         lines.extend(["", "## TODO Markers", ""])
         if payload.get("todos"):
             lines.extend([f"Open TODOs: {len(payload['todos'])}", ""])

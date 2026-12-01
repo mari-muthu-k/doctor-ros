@@ -23,6 +23,7 @@ MADE_UP = "hospital_made_up_lib"
 NAV_DEPENDENCIES = (
     "roscpp", "rospy", "std_msgs", "python3-yaml", "move_base", "dwa_local_planner", "amcl",
     "gazebo_ros", "gazebo_plugins", "gazebo_msgs", MADE_UP,
+    "aws_robomaker_hospital_world",
 )
 ROBOTS = ("robot_1", "robot_2", "robot_3")
 
@@ -128,6 +129,7 @@ def test_hospital_fleets_dependency_flow(tmp_path, capsys):
     assert rows["hospital_nav", "std_msgs"]["class"] == "on jazzy"
     assert rows["hospital_nav", "python3-yaml"]["class"] == "system key"
     assert rows["hospital_nav", MADE_UP]["class"] == "not on jazzy"
+    assert rows["hospital_nav", "aws_robomaker_hospital_world"]["class"] == "vendored"
     for name in ("move_base", "dwa_local_planner", "amcl", "gazebo_ros", "gazebo_plugins", "gazebo_msgs"):
         row = rows["hospital_nav", name]
         assert row["class"] == "renamed" and row["ros2_target"] == RENAME_TABLE[name].ros2_target
@@ -136,7 +138,7 @@ def test_hospital_fleets_dependency_flow(tmp_path, capsys):
 
     # --- migrate: renames, TODO markers, incomplete outcome ----------------------------
     migration = _run(root, runtime, capsys, "migrate")
-    assert migration["outcome"] == "incomplete"
+    assert migration["outcome"] == "incomplete", migration.get("diagnostics")
     nav_xml = (root / "src/hospital_nav/package.xml").read_text(encoding="utf-8")
     ops_xml = (root / "src/hospital_ops/package.xml").read_text(encoding="utf-8")
     for old, new in (
