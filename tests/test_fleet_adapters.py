@@ -96,7 +96,7 @@ def test_exit_code_and_text_output(tmp_path, capsys, outcome, code):
     assert "unsupported: access: lift" in out
     assert ("validation: disconnected level L1: d: split" in out) is (outcome != "success")
     result = MCPServer(services=_mcp(RecordingFleetConfig(outcome))).call_tool("fleet_config", {"repository": str(root)})
-    assert result["isError"] is (outcome != "success")
+    assert result["isError"] is (outcome == "failure")
 
 
 def test_invalid_mcp_arguments_and_branch_mismatch_are_rejected(tmp_path):

@@ -41,11 +41,19 @@ The Kiro docs do not yet describe how a Power ships steering files or hooks. If 
 With this Power, Kiro keeps its messages short: results in one line plus a few bullets, and one precise question when it needs a decision.
 The rule is in the steering file, in every skill and in the MCP server's `initialize` instructions.
 
+## Updating the power
+
+After you update the power to a new release, the MCP server can fail to connect for up to about 10 minutes, because `uvx` still uses its cached PyPI index, which does not list the new version. If the server shows an error after an update, run this once:
+
+```
+uvx --refresh --from doctor-ros-mcp==<version> doctor-ros --help
+```
+
+Then click **Retry** on the server in the MCP servers panel.
+
 ## Example fleets
 
-Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). It is included here as a git submodule at `examples/`. The first fleet is `my_hospital_fleet`: three service robots in the AWS RoboMaker hospital world, using Gazebo and move_base.
-
-The second fleet is `hospital_fleets`: three carts in the same hospital world that share one narrow corridor, where only one robot fits at a time. It runs on plain ROS 1 with no traffic control, so the carts deadlock. A `corridor_watch` node logs deadlocks, collisions and aborted goals. It is the "before" for the Open-RMF traffic demo. It lives in the example-fleets repository, and the `examples/` submodule pin can lag behind it.
+Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). It is included here as a git submodule at `examples/`. The first fleet is `hospital_fleets`: three carts in the AWS RoboMaker hospital world that share one narrow corridor, where only one robot fits at a time. It runs on plain ROS 1 with no traffic control, so the carts deadlock. A `corridor_watch` node logs deadlocks, collisions and aborted goals. It is the "before" for the Open-RMF traffic demo.
 
 The dashboard tests read fleets from `examples/` or from the folder in `DOCTOR_ROS_EXAMPLE_FLEETS`, and skip when neither is there.
 
@@ -152,7 +160,7 @@ Each step has a 1800-second limit. To change it, set `DOCTOR_ROS_BUILD_TIMEOUT` 
 
 ## Fleets in a subfolder
 
-A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/my_hospital_fleet`. Doctor ROS then asks for confirmation before it changes anything:
+A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/hospital_fleets`. Doctor ROS then asks for confirmation before it changes anything:
 
 - **MCP:** the tool returns the outcome `subfolder_confirmation_required` with the Git top level, the fleet prefix and the migration branch. Confirm with the user, then call the same tool again with `confirm_subfolder: true`.
 - **CLI:** the command asks a `y/N` question on a terminal. Pass `--yes` (or `-y`) to confirm in advance. When the CLI is not interactive and `--yes` is missing, it prints the same outcome and exits with code 1 without changing anything.

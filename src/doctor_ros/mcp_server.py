@@ -494,7 +494,7 @@ class MCPServer:
                 self._services,
                 service_factory=self._service_factory,
             )
-            return _text_result(payload, is_error=payload.get("outcome") != "success")
+            return _text_result(payload, is_error=payload.get("outcome") == "failure")
         except MCPError:
             raise
         except Exception as exc:

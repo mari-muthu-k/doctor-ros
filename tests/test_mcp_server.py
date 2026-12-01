@@ -106,6 +106,18 @@ def test_service_failure_is_a_structured_mcp_error_result():
     assert payload["diagnostics"][0]["code"] == "failed"
 
 
+def test_incomplete_outcome_is_not_an_mcp_error():
+    class Incomplete:
+        def analyze(self, request):
+            return ServiceResult("incomplete", diagnostics=(Diagnostic("partial", "partly done"),))
+
+    result = MCPServer(services=ServiceContainer(Incomplete(), Incomplete(), Incomplete(), RecordingScope())).call_tool(
+        "analyze", {"repository": "."}
+    )
+    assert result["isError"] is False
+    assert result["structuredContent"]["outcome"] == "incomplete"
+
+
 def test_malformed_and_unknown_requests_are_protocol_errors():
     server = MCPServer()
     malformed = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": []})
