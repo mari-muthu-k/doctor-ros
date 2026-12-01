@@ -130,7 +130,7 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
     - Test that the version is unchanged in `src/doctor_ros/__about__.py`, `plugin.json`, `mcp.json`, `skills/open-dashboard/SKILL.md` and the front matter of every skill, compared with the last committed value (for example through `git show HEAD:<path>`); do not modify `plugin.json`
     - _Requirements: 2.6, 2.7, 8.1, 8.8, 8.9_
 
-- [ ] 8. Final checkpoint - Ensure all tests pass
+- [x] 8. Final checkpoint - Ensure all tests pass
   - Run the full suite as a background process that writes its output to a file in `%TEMP%` (for example `uv run pytest` redirected to `%TEMP%\doctor-ros-11-pytest.txt`), then read that file
   - Known expected failure: the `plugin.json` name/schema test fails because of the user's uncommitted `plugin.json` name change; ignore only that failure, and never modify `plugin.json` or that test
   - Ensure all other tests pass, ask the user if questions arise.
