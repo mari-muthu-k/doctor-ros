@@ -123,7 +123,7 @@ def test_exit_code_and_failure_details(tmp_path, capsys, outcome, verdict, code)
     assert "robot_1:" in out and "artifact: migration/verification.json" in out
     result = MCPServer(services=_mcp_container(RecordingVerify(outcome, verdict))).call_tool("verify", {"repository": str(root)})
     structured = result["structuredContent"]
-    assert result["isError"] is (outcome != "success")
+    assert result["isError"] is (outcome == "failure")
     failures = structured["verification"]["robots"]["robot_1"]["failures"]
     assert bool(failures) is (verdict != "PASS")
     if failures:
