@@ -55,7 +55,7 @@ def test_project_metadata_has_authoritative_version_and_exact_entry_points():
             f"src/doctor_ros/data/{name}": f"doctor_ros/data/{name}"
             for name in (
                 "jazzy.Dockerfile", "noetic.Dockerfile", "jazzy-sim.Dockerfile", "ros1_probe.py", "ros2_probe.py",
-                "doctor-ros-mark.svg",
+                "doctor-ros-mark.svg", "jazzy-snapshot.json",
             )
         },
         **{

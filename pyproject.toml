@@ -53,6 +53,8 @@ path = "src/doctor_ros/__about__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/doctor_ros"]
+# dev/ holds repository-only scripts (for example the snapshot generator).
+exclude = ["/dev"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/doctor_ros/data/jazzy.Dockerfile" = "doctor_ros/data/jazzy.Dockerfile"
@@ -61,6 +63,7 @@ packages = ["src/doctor_ros"]
 "src/doctor_ros/data/ros1_probe.py" = "doctor_ros/data/ros1_probe.py"
 "src/doctor_ros/data/ros2_probe.py" = "doctor_ros/data/ros2_probe.py"
 "src/doctor_ros/data/doctor-ros-mark.svg" = "doctor_ros/data/doctor-ros-mark.svg"
+"src/doctor_ros/data/jazzy-snapshot.json" = "doctor_ros/data/jazzy-snapshot.json"
 "src/doctor_ros/web/app.css" = "doctor_ros/web/app.css"
 "src/doctor_ros/web/base.html" = "doctor_ros/web/base.html"
 "src/doctor_ros/web/dashboard.html" = "doctor_ros/web/dashboard.html"
@@ -69,4 +72,4 @@ packages = ["src/doctor_ros"]
 [tool.hatch.build.targets.sdist]
 include = ["/src/doctor_ros", "/tests", "/README.md", "/LICENSE", "/pyproject.toml"]
 # examples/ is a git submodule (example-fleets) for development only; never ship it.
-exclude = ["/examples"]
+exclude = ["/examples", "/dev"]
