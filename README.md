@@ -144,6 +144,12 @@ What uses it:
 
 `analyze`, `migrate` and `build` stay deterministic and offline: they never call Context7, and they read the snapshot, not the network.
 
+## Build
+
+`build` runs `rosdep install` and `colcon build` in one Jazzy container. Because the container only compiles, `rosdep install` installs build-time dependencies only (`build`, `buildtool`, `build_export`, `buildtool_export` and `test`). Runtime `exec_depend` packages are not installed, and the resolve step still reports missing runtime keys.
+
+Each step has a 1800-second limit. To change it, set `DOCTOR_ROS_BUILD_TIMEOUT` (seconds) in the environment of the MCP server or CLI, for example `DOCTOR_ROS_BUILD_TIMEOUT=3600`. A value that is not a positive number is ignored. A timeout is reported as a `process_timeout` diagnostic that names the step and the limit.
+
 ## Fleets in a subfolder
 
 A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/my_hospital_fleet`. Doctor ROS then asks for confirmation before it changes anything:

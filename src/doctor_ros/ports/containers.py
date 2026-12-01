@@ -86,6 +86,7 @@ ROSDEP_RESOLVE_BODY = (
     'echo "rosdep_resolve_exit=$resolve_rc"'
 )
 ROSDEP_RESOLVE_COMMAND = "source /opt/ros/jazzy/setup.bash; " + ROSDEP_RESOLVE_BODY
+BUILD_DEPENDENCY_TYPES = ("build", "buildtool", "build_export", "buildtool_export", "test")
 
 
 class BuildRun(tuple):
@@ -261,7 +262,11 @@ class _CliContainerRuntime:
                     ProcessResult(executable=self.name, argv=(), stderr=f"colcon {skipped}", exit_code=None),
                     resolve,
                 )
-            install = "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y"
+            # The container only builds, so exec_depend packages are not installed.
+            install = (
+                "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y"
+                + "".join(f" --dependency-types {kind}" for kind in BUILD_DEPENDENCY_TYPES)
+            )
             skipped_keys = tuple(skip_keys(resolve)) if skip_keys is not None else ()
             if skipped_keys:
                 # Keys are untrusted workspace data; one quoted shell word.

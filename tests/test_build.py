@@ -225,6 +225,20 @@ def test_docker_runtime_runs_rosdep_and_colcon_in_one_container(tmp_path):
     assert all(str(tmp_path) not in command[-1] for command in commands[1:4])
 
 
+def test_rosdep_install_only_installs_build_time_dependency_types(tmp_path):
+    from doctor_ros.ports.containers import DockerRuntime
+
+    package(tmp_path)
+    runner = ContainerRecordingRunner()
+    DockerRuntime(runner).run_build(
+        "custom:jazzy", WorkspaceLayoutDetector(tmp_path).detect(tmp_path), {}, workspace_mount=tmp_path,
+    )
+    install = next(argv[-1] for argv, _ in runner.calls if "rosdep install" in argv[-1])
+    for kind in ("build", "buildtool", "build_export", "buildtool_export", "test"):
+        assert f"--dependency-types {kind} " in install + " "
+    assert "--dependency-types exec" not in install
+
+
 def test_rosdep_failure_skips_colcon_and_still_removes_the_container(tmp_path):
     from doctor_ros.ports.containers import DockerRuntime
 
@@ -389,6 +403,63 @@ def test_default_image_inspection_timeout_is_diagnostic_and_does_not_build(tmp_p
     assert not runtime.image_builds
     payload = json.loads((tmp_path / "migration/logs/build.json").read_text(encoding="utf-8"))
     assert payload["image_operations"][0]["result"]["timed_out"] is True
+
+
+class RosdepTimeoutRuntime(FakeRuntime):
+    def run_build(self, image, layout, env, **kwargs):
+        self.build_calls.append((image, layout, dict(env), kwargs))
+        return BuildRun(
+            ProcessResult("docker", ("exec", "rosdep"), None, timed_out=True, stderr="deadline"),
+            ProcessResult("docker", ("run", "colcon"), None, stderr="colcon skipped"),
+            ProcessResult("docker", ("run", "resolve"), 0, stdout="rosdep_resolve_exit=0\n"),
+        )
+
+
+def _build_with(tmp_path, runtime, **service_args):
+    package(tmp_path)
+    return BuildService(FakeGit(tmp_path), container_runtime=runtime, **service_args).build(
+        BuildRequest(context(tmp_path), BuildConfiguration("docker", "custom:jazzy", tmp_path))
+    )
+
+
+def test_build_timeout_defaults_to_1800_and_reads_the_environment(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCTOR_ROS_BUILD_TIMEOUT", raising=False)
+    runtime = FakeRuntime()
+    _build_with(tmp_path, runtime)
+    assert runtime.build_calls[0][3]["timeout"] == 1800.0
+
+    monkeypatch.setenv("DOCTOR_ROS_BUILD_TIMEOUT", "5400")
+    runtime = FakeRuntime()
+    _build_with(tmp_path, runtime)
+    assert runtime.build_calls[0][3]["timeout"] == 5400.0
+
+
+def test_invalid_build_timeout_environment_falls_back_to_default(tmp_path, monkeypatch):
+    for value in ("soon", "0", "-5", ""):
+        monkeypatch.setenv("DOCTOR_ROS_BUILD_TIMEOUT", value)
+        runtime = FakeRuntime()
+        _build_with(tmp_path, runtime)
+        assert runtime.build_calls[0][3]["timeout"] == 1800.0
+
+
+def test_rosdep_timeout_reports_only_process_timeout_with_step_and_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCTOR_ROS_BUILD_TIMEOUT", "90")
+    result = _build_with(tmp_path, RosdepTimeoutRuntime())
+
+    codes = [item.code for item in result.diagnostics]
+    assert "dependency_resolution_failed" not in codes
+    timeout = next(item for item in result.diagnostics if item.code == "process_timeout")
+    assert "rosdep install" in timeout.message and "90" in timeout.message
+    payload = json.loads((tmp_path / "migration/logs/build.json").read_text(encoding="utf-8"))
+    assert "dependency_resolution_failed" not in json.dumps(payload["diagnostics"])
+    assert "process_timeout" in json.dumps(payload["diagnostics"])
+
+
+def test_colcon_timeout_diagnostic_names_step_and_limit(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCTOR_ROS_BUILD_TIMEOUT", raising=False)
+    result = _build_with(tmp_path, ScriptedRuntime([(None, "deadline")]))
+    timeout = next(item for item in result.diagnostics if item.code == "process_timeout")
+    assert "colcon build" in timeout.message and "1800" in timeout.message
 
 
 class ScriptedRuntime(FakeRuntime):
