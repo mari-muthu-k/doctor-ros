@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import ast
 import io
+import re
 import tokenize
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable, Sequence
 
 from doctor_ros.domain.models import MigrationChange, SourceLocation, TodoMarker
+from doctor_ros.rules.rclpy_support import compose_preamble, has_import
 
 
 PYTHON_RULE_IDS = (
@@ -29,6 +31,9 @@ PYTHON_RULE_IDS = (
     "python.actionlib.move_base",
     "python.tf.usage",
     "python.qos",
+    "python.rospy.time",
+    "python.rospy.exception",
+    "python.gazebo.msgs",
 )
 
 # rospy logging calls with a direct rclpy logger equivalent.
@@ -49,8 +54,65 @@ _NODE_API_CALLS = frozenset({
     "actionlib.SimpleActionClient",
     "tf.TransformListener",
     "tf.TransformBroadcaster",
+    "rospy.Time.now",
+    "rospy.get_rostime",
+    "rospy.get_time",
+    "rospy.sleep",
+    "rospy.Rate",
+    "rospy.get_namespace",
+    "rospy.get_published_topics",
+    "rospy.wait_for_message",
+    "rospy.wait_for_service",
+    "rospy.ServiceProxy",
     *_LOG_LEVELS,
 })
+
+# Calls that block the thread they run on.  A file containing one needs a
+# background executor so callbacks keep running (Blocking_Node).
+_BLOCKING_CALLS = frozenset({
+    "rospy.sleep",
+    "rospy.Rate",
+    "rospy.wait_for_message",
+    "rospy.wait_for_service",
+    "time.sleep",
+})
+_BLOCKING_ACTION_METHODS = frozenset({"wait_for_result", "wait_for_server"})
+
+# ROS 1 actionlib_msgs.GoalStatus constants that have an action_msgs equivalent.
+_GOAL_STATUS = {
+    "PENDING": "STATUS_ACCEPTED",
+    "ACTIVE": "STATUS_EXECUTING",
+    "PREEMPTED": "STATUS_CANCELED",
+    "SUCCEEDED": "STATUS_SUCCEEDED",
+    "ABORTED": "STATUS_ABORTED",
+}
+
+# gazebo_msgs names and the ros_gz_bridge topic or service to configure for
+# each.  The ros_gz types differ in shape (ModelStates vs TFMessage, ModelState
+# vs SetEntityPose), so no usage has a mechanical one-to-one rewrite.  The code
+# stays and gets a TODO naming both sides.
+_GAZEBO_MAPPINGS: dict[str, tuple[str, str]] = {
+    "/gazebo/model_states": (
+        "gazebo_msgs/msg/ModelStates",
+        "ros_gz_bridge topic /world/<world>/dynamic_pose/info (tf2_msgs/msg/TFMessage from gz.msgs.Pose_V)",
+    ),
+    "ModelStates": (
+        "gazebo_msgs/msg/ModelStates",
+        "ros_gz_bridge topic /world/<world>/dynamic_pose/info (tf2_msgs/msg/TFMessage from gz.msgs.Pose_V)",
+    ),
+    "/gazebo/set_model_state": (
+        "gazebo_msgs/srv/SetModelState",
+        "ros_gz_bridge service /world/<world>/set_pose (ros_gz_interfaces/srv/SetEntityPose)",
+    ),
+    "SetModelState": (
+        "gazebo_msgs/srv/SetModelState",
+        "ros_gz_bridge service /world/<world>/set_pose (ros_gz_interfaces/srv/SetEntityPose)",
+    ),
+    "ModelState": (
+        "gazebo_msgs/msg/ModelState",
+        "ros_gz_bridge service /world/<world>/set_pose (ros_gz_interfaces/srv/SetEntityPose, pose and entity name)",
+    ),
+}
 
 _NODE_API_RULES = {
     "rospy.get_param": "python.rospy.parameter",
@@ -155,10 +217,33 @@ class PythonRuleResult:
 
 @dataclass(frozen=True)
 class _Edit:
+    """Replace ``source[start:end]``.
+
+    ``replacement`` may hold references made with ``_ref``; each stands for the
+    text of a source expression with the edits inside it applied, so nested
+    constructs convert together.  ``application`` is None for comment lines.
+    """
+
     start: int
     end: int
     replacement: str
-    application: RuleApplication
+    application: RuleApplication | None
+
+
+@dataclass
+class _Context:
+    """Facts and requests shared by the call rules of one file."""
+
+    source: str
+    offsets: Sequence[int]
+    parents: dict[ast.AST, ast.AST]
+    proxies: dict[str, ast.Call]
+    duration_names: set[str]
+    goal_status_imported: bool = False
+    defines_time_methods: bool = False
+    imports: list[str] = field(default_factory=list)
+    pieces: set[str] = field(default_factory=set)
+    assumed: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -201,29 +286,49 @@ class PythonAstMigration:
         publisher_targets = _assigned_names(tree, {"rospy.Publisher"})
         response_names = _service_helper_imports(tree)
         node_name = _init_node_name(tree)
+        node_name_expression = _node_name_expression(tree)
         edits: list[_Edit] = []
         todos: list[_Todo] = []
+        notes: list[_Todo] = []
         qos_needed = False
         qos_durability_needed = False
+        proxies = _service_proxies(tree)
+        duration_names = _assigned_names(tree, {"rospy.Duration", "rospy.Duration.from_sec"})
+        blocking = _is_blocking(tree, proxies, action_targets)
+        ctx = _Context(
+            source, offsets, parents, proxies, duration_names, goal_status_imported=_imports_goal_status(tree),
+            defines_time_methods=_defines_methods(tree, {"to_sec", "is_zero"}),
+        )
 
         # Classes whose methods use the ROS API become rclpy Nodes.  The class
         # header and the first statement of __init__ are the only insertions.
         node_classes = _node_classes(tree, parents)
         converted_classes: set[ast.ClassDef] = set()
         for cls in node_classes:
-            outcome = self._node_class_edits(cls, node_name, source, lines, offsets, source_path, robot_id)
+            if _class_has_node_base(cls):
+                if blocking:
+                    todos.append(_Todo(cls, "python.rospy.node", f"class `{cls.name}` blocks its thread; start a MultiThreadedExecutor for its node on a daemon thread"))
+                continue
+            outcome = self._node_class_edits(cls, node_name_expression, source, lines, offsets, source_path, robot_id, blocking)
             if isinstance(outcome, str):
                 todos.append(_Todo(cls, "python.rospy.node", outcome))
             else:
                 edits.extend(outcome)
                 converted_classes.add(cls)
+                if _name_expression_uses_uuid(node_name_expression):
+                    ctx.imports.append("import uuid")
+                if blocking:
+                    ctx.pieces.add("spin")
         node_import_needed = any(
             not _class_has_node_base(cls) for cls in converted_classes
         )
         script_style = not node_classes
         # Calls outside a Node method are rewritten onto a variable named
         # `node`; that is only valid when such a node exists.
-        module_node_available = (script_style and node_name is not None) or _assigns_name(tree, "node")
+        instance_var = None if script_style or _assigns_name(tree, "node") else _node_instance_variable(tree, converted_classes, parents)
+        if instance_var is not None:
+            parents.node_var = instance_var  # type: ignore[attr-defined]
+        module_node_available = (script_style and node_name is not None) or _assigns_name(tree, "node") or instance_var is not None
         init_declared = _init_declared_parameters(tree, parents)
 
         # Imports are handled first in the ordered registry.  Import aliases
@@ -245,17 +350,31 @@ class PythonAstMigration:
                                 replacement += "\nfrom rclpy.qos import QoSProfile"
                             qos_needed = True
                         edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.import", robot_id))
+                        ctx.assumed.add("import rclpy")
+                        if node_import_needed:
+                            ctx.assumed.add("from rclpy.node import Node")
                     elif alias.name == "tf":
                         edits.append(self._edit_node(node, source_path, offsets, "import tf2_ros", "python.tf.usage", robot_id))
                     elif alias.name == "actionlib":
                         if _has_action_client(tree):
                             edits.append(self._edit_node(node, source_path, offsets, "from rclpy.action import ActionClient", "python.actionlib.move_base", robot_id))
+                            ctx.assumed.add("from rclpy.action import ActionClient")
                         else:
                             todos.append(_Todo(node, "python.actionlib.move_base", "actionlib construct is not a supported move_base client"))
             elif isinstance(node, ast.ImportFrom):
                 names = tuple(alias.name for alias in node.names)
                 if node.module == "move_base_msgs.msg" and set(names).issubset({"MoveBaseAction", "MoveBaseGoal"}):
                     edits.append(self._edit_node(node, source_path, offsets, "from nav2_msgs.action import NavigateToPose", "python.actionlib.move_base", robot_id))
+                    ctx.assumed.add("from nav2_msgs.action import NavigateToPose")
+                elif node.module == "move_base_msgs.msg":
+                    todos.append(_Todo(node, "python.actionlib.move_base", f"move_base_msgs has no ROS 2 equivalent for {', '.join(names)}; use nav2_msgs (NavigateToPose action) or the action's own topics"))
+                elif node.module == "actionlib_msgs.msg" and set(names) == {"GoalStatus"} and all(alias.asname is None for alias in node.names):
+                    edits.append(self._edit_node(node, source_path, offsets, "from action_msgs.msg import GoalStatus", "python.actionlib.move_base", robot_id))
+                    ctx.assumed.add("from action_msgs.msg import GoalStatus")
+                elif node.module == "actionlib_msgs.msg":
+                    todos.append(_Todo(node, "python.actionlib.move_base", f"actionlib_msgs.msg {', '.join(names)} has no direct ROS 2 equivalent; use action_msgs.msg and the action's status topic"))
+                elif node.module is not None and (node.module == "gazebo_msgs" or node.module.startswith("gazebo_msgs.")):
+                    todos.append(_Todo(node, "python.gazebo.msgs", _gazebo_todo(f"{', '.join(names)} ({node.module})", names)))
                 elif node.module == "rospy":
                     todos.append(_Todo(node, "python.rospy.import", "from-rospy imports require a node-context decision"))
                 elif any(alias.name in response_names for alias in node.names):
@@ -281,6 +400,8 @@ class PythonAstMigration:
             if name in _NODE_API_CALLS and not module_node_available and _receiver(node, parents) == "node":
                 todos.append(_Todo(node, _NODE_API_RULES.get(name, "python.rospy.logging"), f"`{name}` is outside a Node method and no rclpy node is in scope; create one with rclpy.create_node(...) or move it into a Node subclass"))
                 continue
+            if self._extended_call(ctx, node, name, edits, todos, source_path, robot_id):
+                continue
             if name == "rospy.get_param":
                 replacement, reason = self._parameter_replacement(node, source, parents, init_declared)
                 if replacement is None:
@@ -301,6 +422,9 @@ class PythonAstMigration:
                     qos_needed = qos_needed or qos_flags[0]
                     qos_durability_needed = qos_durability_needed or qos_flags[1]
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.publisher" if name.endswith("Publisher") else "python.rospy.subscriber", robot_id))
+                    if not any(keyword.arg == "queue_size" for keyword in node.keywords):
+                        kind = "publisher" if name.endswith("Publisher") else "subscriber"
+                        notes.append(_Todo(node, "python.qos", f"no queue_size was given, so this {kind} uses the default depth 10"))
             elif name == "rospy.Service":
                 replacement = self._service_replacement(node, source, parents)
                 if replacement is None:
@@ -310,12 +434,20 @@ class PythonAstMigration:
                     callback = _segment(node.args[2], source)
                     todos.append(_Todo(node, "python.rospy.service", f"ROS 2 calls `{callback}` with (request, response); it must fill and return the response object"))
             elif name == "rospy.init_node":
-                if len(node.args) == 1 and not node.keywords and _literal_string(node.args[0]) is not None:
+                anonymous = _init_anonymous(node)
+                if len(node.args) == 1 and anonymous is not None and _literal_string(node.args[0]) is not None:
                     if script_style:
                         statement = parents.get(node)
                         if isinstance(statement, ast.Expr) and statement.value is node:
                             indent = _indentation(lines, node.lineno)
-                            replacement = f"rclpy.init()\n{indent}node = rclpy.create_node({_literal_string(node.args[0])!r})"
+                            literal = _literal_string(node.args[0])
+                            expression = _anonymous_expression(literal) if anonymous else repr(literal)
+                            replacement = f"rclpy.init()\n{indent}node = rclpy.create_node({expression})"
+                            if anonymous:
+                                ctx.imports.append("import uuid")
+                            if blocking:
+                                replacement += f"\n{indent}_doctor_ros_spin_in_background(node)"
+                                ctx.pieces.add("spin")
                             edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.lifecycle", robot_id))
                         else:
                             todos.append(_Todo(node, "python.rospy.lifecycle", "init_node is not a standalone statement; create the rclpy node manually"))
@@ -323,10 +455,14 @@ class PythonAstMigration:
                         # The node name moves into the Node subclass constructor.
                         edits.append(self._edit_node(node, source_path, offsets, "rclpy.init()", "python.rospy.lifecycle", robot_id))
                 else:
-                    todos.append(_Todo(node, "python.rospy.lifecycle", "init_node needs a literal node name and no keyword arguments"))
+                    todos.append(_Todo(node, "python.rospy.lifecycle", "init_node needs a literal node name and no keyword arguments other than anonymous=True/False"))
             elif name == "rospy.spin":
-                if not node.args and not node.keywords and (script_style or _assigns_name(tree, "node")):
-                    edits.append(self._edit_node(node, source_path, offsets, "rclpy.spin(node)", "python.rospy.lifecycle", robot_id))
+                if not node.args and not node.keywords and blocking and (converted_classes or (script_style and node_name is not None)):
+                    # A background executor already spins the node.
+                    edits.append(self._edit_node(node, source_path, offsets, "_doctor_ros_wait_for_shutdown()", "python.rospy.lifecycle", robot_id))
+                    ctx.pieces.add("spin")
+                elif not node.args and not node.keywords and (script_style or _assigns_name(tree, "node") or instance_var is not None):
+                    edits.append(self._edit_node(node, source_path, offsets, f"rclpy.spin({parents.node_var})", "python.rospy.lifecycle", robot_id))  # type: ignore[attr-defined]
                 else:
                     todos.append(_Todo(node, "python.rospy.lifecycle", "rospy.spin() has no node variable named `node` to pass to rclpy.spin()"))
             elif name == "actionlib.SimpleActionClient":
@@ -335,22 +471,15 @@ class PythonAstMigration:
                     todos.append(_Todo(node, "python.actionlib.move_base", "only a literal move_base SimpleActionClient is supported"))
                 else:
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.actionlib.move_base", robot_id))
+                    ctx.pieces.add("move_base")
             elif isinstance(node.func, ast.Attribute) and _attribute_base(node.func) in action_targets:
                 method = node.func.attr
-                if method == "send_goal" and len(node.args) == 1 and not node.keywords:
-                    start, end = _span(node.func, offsets)
-                    function_source = _segment(node.func, source)
-                    replacement = function_source[:-len("send_goal")] + "send_goal_async"
-                    edits.append(_Edit(
-                        start,
-                        end,
-                        replacement,
-                        RuleApplication("python.actionlib.move_base", source_path, source_path, "changed", SourceLocation(source_path, node.func.lineno, node.func.col_offset + 1), None, robot_id),
-                    ))
-                elif method == "wait_for_server" and not node.args and not node.keywords:
-                    pass  # rclpy ActionClient.wait_for_server() has the same blocking form.
-                else:
-                    todos.append(_Todo(node, "python.actionlib.move_base", f"SimpleActionClient.{method}() has no direct rclpy ActionClient equivalent; use the futures returned by send_goal_async"))
+                # The inlined move_base client provides these with the actionlib signatures.
+                one_goal = method == "send_goal" and len(node.args) == 1 and not node.keywords
+                one_timeout = method in {"wait_for_result", "wait_for_server"} and len(node.args) + len(node.keywords) <= 1 and all(keyword.arg == "timeout" for keyword in node.keywords)
+                plain = method in {"get_state", "get_goal_status_text", "cancel_goal"} and not node.args and not node.keywords
+                if not (one_goal or one_timeout or plain):
+                    todos.append(_Todo(node, "python.actionlib.move_base", f"SimpleActionClient.{method}() with these arguments has no equivalent on the NavigateToPose client; use ActionClient.send_goal_async and its futures"))
             elif name in {"MoveBaseGoal", "move_base_msgs.msg.MoveBaseGoal"} and not node.args and not node.keywords:
                 edits.append(self._edit_node(node, source_path, offsets, "NavigateToPose.Goal()", "python.actionlib.move_base", robot_id))
             elif name in {"tf.TransformListener", "tf.TransformBroadcaster"}:
@@ -386,23 +515,20 @@ class PythonAstMigration:
                 if not isinstance(call, ast.Call) or _dotted_name(call.func) not in {"rospy.Publisher", "rospy.Subscriber"}:
                     todos.append(_Todo(node, "python.qos", f"{node.arg} is outside a supported ROS 1 publisher/subscriber"))
 
+        # Names that are not calls: exception classes, GoalStatus constants,
+        # gazebo_msgs topic and service names, and any other rospy name.
+        self._name_edits(ctx, tree, edits, todos, source_path, robot_id)
+
         # Do not replace a construct containing a comment.  This preserves
         # comments byte-for-byte and makes the required human decision explicit.
         valid_edits: list[_Edit] = []
         for edit in edits:
-            if _contains_comment(edit.start, edit.end, comments):
+            if edit.application is not None and _contains_comment(edit.start, edit.end, comments):
                 todos.append(_Todo(_node_for_application(edit, tree), edit.application.rule_id, "construct contains a comment and was preserved byte-for-byte"))
             else:
                 valid_edits.append(edit)
 
-        # Nested edits are redundant when a parent call was replaced.  Keep the
-        # first ordered edit and discard overlapping descendants deterministically.
-        valid_edits.sort(key=lambda item: (item.start, -(item.end - item.start), item.application.rule_id))
-        selected: list[_Edit] = []
-        for edit in valid_edits:
-            if selected and edit.start < selected[-1].end:
-                continue
-            selected.append(edit)
+        selected = _select_edits(valid_edits)
 
         if qos_needed and not _has_qos_import(tree):
             # The import replacement is the only insertion point.  If a source
@@ -417,8 +543,26 @@ class PythonAstMigration:
                     import_edit.application,
                 )
 
-        output = _apply_edits(source, selected)
-        applications = [edit.application for edit in selected]
+        selected = _finish_import_edits(tree, source, selected, offsets)
+
+        # Imports and helper code the converted constructs need, pasted after the last import.
+        preamble = compose_preamble(tree, ctx.imports, ctx.pieces, frozenset(ctx.assumed))
+        if preamble:
+            at, prefix = _preamble_position(tree, source, offsets)
+            # Plain import lines continue the import block; helper code is set off by blank lines.
+            if "\n\n\n" in preamble:
+                text = f"{prefix}\n{preamble}\n" + ("\n" if source[at:at + 1] in {"\n", "\r"} else "\n\n")
+            else:
+                text = f"{prefix}{preamble}\n"
+            selected.append(_Edit(
+                at, at, text,
+                RuleApplication("python.rospy.import", source_path, source_path, "changed", SourceLocation(source_path, 1, 1), None, robot_id),
+            ))
+
+        todos = _unique_todos(todos, parents)
+        comment_edits = self._comment_edits(todos, notes, lines, offsets, parents)
+        output = _apply_edits(source, [*selected, *comment_edits], offsets)
+        applications = [edit.application for edit in selected if edit.application is not None]
         applications.extend(self._todo_application(todo, source_path, offsets, robot_id) for todo in todos)
         if not applications:
             location = SourceLocation(source_path, 1, 1)
@@ -440,7 +584,7 @@ class PythonAstMigration:
             for app in applications if app.status == "todo"
         )
         applied_ids = tuple(sorted({application.rule_id for application in applications}))
-        return PythonRuleResult(output, any(app.status == "changed" for app in applications), changes, todo_markers, tuple(applications), applied_ids)
+        return PythonRuleResult(output, output != source, changes, todo_markers, tuple(applications), applied_ids)
 
     @staticmethod
     def _edit_node(node: ast.AST, path: str, offsets: Sequence[int], replacement: str, rule_id: str, robot_id: str | None) -> _Edit:
@@ -456,8 +600,13 @@ class PythonAstMigration:
         offsets: Sequence[int],
         path: str,
         robot_id: str | None,
+        blocking: bool = False,
     ) -> list[_Edit] | str:
-        """Make ``cls`` an rclpy Node, or explain why that needs a human."""
+        """Make ``cls`` an rclpy Node, or explain why that needs a human.
+
+        ``node_name`` is a Python expression for the node name.  When the file
+        blocks, the node also starts spinning on a background executor.
+        """
         init = next((item for item in cls.body if isinstance(item, ast.FunctionDef) and item.name == "__init__"), None)
         if _class_has_node_base(cls):
             return []
@@ -497,7 +646,7 @@ class PythonAstMigration:
         init_location = SourceLocation(path, first.lineno, 1)
         return [
             _Edit(header_edit[0], header_edit[1], header_edit[2], RuleApplication("python.rospy.node", path, path, "changed", location, None, robot_id)),
-            _Edit(insert_at, insert_at, f"{indent}super().__init__({node_name!r})\n", RuleApplication("python.rospy.node", path, path, "changed", init_location, None, robot_id)),
+            _Edit(insert_at, insert_at, f"{indent}super().__init__({node_name})\n" + (f"{indent}_doctor_ros_spin_in_background(self)\n" if blocking else ""), RuleApplication("python.rospy.node", path, path, "changed", init_location, None, robot_id)),
         ]
 
     @staticmethod
@@ -521,7 +670,7 @@ class PythonAstMigration:
             if name in init_declared:
                 return f"self.get_parameter({name!r}).value", None
             return None, f"parameter `{name}` is read outside __init__; declare it once in __init__ (declare_parameter raises if called again)"
-        default = _segment(node.args[1], source) if len(node.args) == 2 else None
+        default = _ref(node.args[1]) if len(node.args) == 2 else None
         expression = f"{receiver}.declare_parameter({name!r}"
         if default is not None:
             expression += f", {default}"
@@ -532,43 +681,52 @@ class PythonAstMigration:
         if node.keywords or not node.args or any(isinstance(arg, ast.Starred) for arg in node.args):
             return None
         receiver = _receiver(node, parents)
-        message = _segment(node.args[0], source)
+        message = _ref(node.args[0])
         if len(node.args) > 1:
             # rospy formats extra arguments with the % operator.
-            values = [_segment(arg, source) for arg in node.args[1:]]
+            values = [_ref(arg) for arg in node.args[1:]]
             joined = f"{values[0]}," if len(values) == 1 else ", ".join(values)
             message = f"{message} % ({joined})"
         return f"{receiver}.get_logger().{_LOG_LEVELS[name]}({message})"
 
     @staticmethod
     def _communication_replacement(node: ast.Call, name: str, source: str, parents: dict[ast.AST, ast.AST]) -> tuple[str | None, tuple[bool, bool], str | None]:
+        publisher = name.endswith("Publisher")
+        allowed = {"queue_size", "latch"} if publisher else {"queue_size", "callback_args"}
         if len(node.args) < 2:
             return None, (False, False), "publisher/subscriber has too few positional arguments"
-        if any(keyword.arg not in {"queue_size", "latch"} for keyword in node.keywords):
+        if len(node.args) > (2 if publisher else 4):
+            return None, (False, False), "publisher/subscriber has positional arguments beyond topic, type and callback (callback_args)"
+        if any(keyword.arg not in allowed for keyword in node.keywords):
             return None, (False, False), "publisher/subscriber has unsupported keyword arguments"
         queue = next((keyword.value for keyword in node.keywords if keyword.arg == "queue_size"), None)
         latch = next((keyword.value for keyword in node.keywords if keyword.arg == "latch"), None)
-        if queue is None:
-            return None, (False, False), "queue_size is required to choose a deterministic ROS 2 depth"
-        if not isinstance(queue, ast.Constant) or isinstance(queue.value, bool) or not isinstance(queue.value, int):
+        callback_args = next((keyword.value for keyword in node.keywords if keyword.arg == "callback_args"), None)
+        if len(node.args) == 4:
+            callback_args = node.args[3]
+        if queue is not None and (not isinstance(queue, ast.Constant) or isinstance(queue.value, bool) or not isinstance(queue.value, int)):
             return None, (False, False), "queue_size is dynamic; no ROS 2 depth was inferred"
         if latch is not None and not isinstance(latch, ast.Constant) or (latch is not None and not isinstance(latch.value, bool)):
             return None, (False, False), "latch value is dynamic; transient-local durability was not inferred"
         receiver = _receiver(node, parents)
-        topic = _segment(node.args[0], source)
-        message = _segment(node.args[1], source)
-        depth = _segment(queue, source)
+        topic = _ref(node.args[0])
+        message = _ref(node.args[1])
+        # Without queue_size ROS 2 needs a depth; 10 is the rclpy default.
+        depth = _segment(queue, source) if queue is not None else "10"
         qos = f"QoSProfile(depth={depth}"
         durability = bool(latch is not None and getattr(latch, "value", False))
         if durability:
             qos += ", durability=QoSDurabilityPolicy.TRANSIENT_LOCAL"
         qos += ")"
-        if name.endswith("Publisher"):
+        if publisher:
             replacement = f"{receiver}.create_publisher({message}, {topic}, {qos})"
         else:
             if len(node.args) < 3:
                 return None, (False, False), "subscriber callback is required"
-            callback = _segment(node.args[2], source)
+            callback = _ref(node.args[2])
+            if callback_args is not None:
+                # rospy calls callback(msg, callback_args); the default argument binds the value now.
+                callback = f"lambda msg, _arg={_ref(callback_args)}: {callback}(msg, _arg)"
             replacement = f"{receiver}.create_subscription({message}, {topic}, {callback}, {qos})"
         return replacement, (True, durability), None
 
@@ -577,7 +735,7 @@ class PythonAstMigration:
         if len(node.args) != 3 or node.keywords:
             return None
         receiver = _receiver(node, parents)
-        return f"{receiver}.create_service({_segment(node.args[1], source)}, {_segment(node.args[0], source)}, {_segment(node.args[2], source)})"
+        return f"{receiver}.create_service({_ref(node.args[1])}, {_ref(node.args[0])}, {_ref(node.args[2])})"
 
     @staticmethod
     def _action_replacement(node: ast.Call, source: str, parents: dict[ast.AST, ast.AST], targets: set[str]) -> str | None:
@@ -586,7 +744,223 @@ class PythonAstMigration:
         if _dotted_name(node.args[1]) not in {"MoveBaseAction", "move_base_msgs.msg.MoveBaseAction"}:
             return None
         receiver = _receiver(node, parents)
-        return f"ActionClient({receiver}, NavigateToPose, 'navigate_to_pose')"
+        # The inlined client wraps ActionClient(node, NavigateToPose, 'navigate_to_pose').
+        return f"_DoctorRosMoveBaseClient({receiver})"
+
+    def _extended_call(
+        self,
+        c: _Context,
+        node: ast.Call,
+        name: str | None,
+        edits: list[_Edit],
+        todos: list[_Todo],
+        path: str,
+        robot_id: str | None,
+    ) -> bool:
+        """Time, sleep, shutdown, namespace, message and service rules.  True when handled."""
+        func = node.func
+        receiver = _receiver(node, c.parents)
+
+        def add(target: ast.AST, text: str, rule: str = "python.rospy.time") -> None:
+            edits.append(self._edit_node(target, path, c.offsets, text, rule, robot_id))
+
+        def unsupported(reason: str, rule: str = "python.rospy.time") -> bool:
+            todos.append(_Todo(node, rule, reason))
+            return True
+
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr in {"to_sec", "is_zero"}
+            and not node.args
+            and not node.keywords
+            and not c.defines_time_methods
+            and not (isinstance(func.value, ast.Name) and func.value.id in {"self", "cls"})
+            and not (name or "").startswith("rospy.")
+        ):
+            helper = "_doctor_ros_to_sec" if func.attr == "to_sec" else "_doctor_ros_is_zero"
+            c.pieces.add("tosec")
+            add(node, f"{helper}({_ref(func.value)})")
+            return True
+
+        if name in {"rospy.Time.now", "rospy.get_rostime"}:
+            if node.args or node.keywords:
+                return unsupported(f"`{name}` takes no arguments in ROS 2")
+            text = f"{receiver}.get_clock().now()"
+            parent = c.parents.get(node)
+            if isinstance(parent, ast.Assign) and parent.value is node and any(isinstance(target, ast.Attribute) and target.attr == "stamp" for target in parent.targets):
+                text += ".to_msg()"  # a message stamp holds a builtin_interfaces/Time
+            add(node, text)
+            return True
+        if name == "rospy.get_time":
+            if node.args or node.keywords:
+                return unsupported("`rospy.get_time` takes no arguments in ROS 2")
+            add(node, f"({receiver}.get_clock().now().nanoseconds / 1e9)")
+            return True
+        if name in {"rospy.Time", "rospy.Time.from_sec", "rospy.Duration", "rospy.Duration.from_sec"}:
+            arguments = _time_arguments(node)
+            if arguments is None or len(arguments) > 2 or (name.endswith("from_sec") and len(arguments) != 1):
+                return unsupported(f"`{name}` has arguments with no rclpy equivalent")
+            is_time = name.startswith("rospy.Time")
+            parts = []
+            if arguments:
+                parts.append(f"seconds={arguments[0]}")
+            if len(arguments) == 2:
+                parts.append(f"nanoseconds={arguments[1]}")
+            if is_time:
+                # rospy times follow the ROS clock, so build ROS-time values that compare with clock.now().
+                parts.append("clock_type=ClockType.ROS_TIME")
+                c.imports.extend(["from rclpy.time import Time", "from rclpy.clock import ClockType"])
+            else:
+                c.imports.append("from rclpy.duration import Duration")
+            add(node, f"{'Time' if is_time else 'Duration'}({', '.join(parts)})")
+            return True
+        if name == "rospy.sleep":
+            if len(node.args) != 1 or node.keywords:
+                return unsupported("`rospy.sleep` needs exactly one duration argument", "python.rospy.lifecycle")
+            argument = node.args[0]
+            if _is_duration_expr(argument, c.duration_names):
+                duration = _ref(argument)
+            else:
+                duration = f"Duration(seconds={_ref(argument)})"
+                c.imports.append("from rclpy.duration import Duration")
+            add(node, f"{receiver}.get_clock().sleep_for({duration})", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.Rate":
+            if len(node.args) != 1 or node.keywords:
+                return unsupported("`rospy.Rate` needs exactly one frequency argument", "python.rospy.lifecycle")
+            c.pieces.add("rate")
+            add(node, f"_DoctorRosRate({receiver}, {_ref(node.args[0])})", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.is_shutdown":
+            if node.args or node.keywords:
+                return unsupported("`rospy.is_shutdown` takes no arguments", "python.rospy.lifecycle")
+            parent = c.parents.get(node)
+            if isinstance(parent, ast.UnaryOp) and isinstance(parent.op, ast.Not):
+                add(parent, "rclpy.ok()", "python.rospy.lifecycle")
+            else:
+                add(node, "(not rclpy.ok())", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.signal_shutdown":
+            if len(node.args) > 1 or node.keywords:
+                return unsupported("`rospy.signal_shutdown` has arguments with no rclpy equivalent", "python.rospy.lifecycle")
+            add(node, "rclpy.try_shutdown()", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.on_shutdown":
+            if len(node.args) != 1 or node.keywords:
+                return unsupported("`rospy.on_shutdown` needs exactly one callback", "python.rospy.lifecycle")
+            add(node, f"rclpy.on_shutdown({_ref(node.args[0])})", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.get_namespace":
+            if node.args or node.keywords:
+                return unsupported("`rospy.get_namespace` takes no arguments", "python.rospy.lifecycle")
+            add(node, f"{receiver}.get_namespace()", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.get_published_topics":
+            if node.args or node.keywords:
+                return unsupported("`rospy.get_published_topics` with a namespace has no direct rclpy equivalent; filter get_topic_names_and_types() yourself", "python.rospy.lifecycle")
+            add(node, f"{receiver}.get_topic_names_and_types()", "python.rospy.lifecycle")
+            return True
+        if name == "rospy.wait_for_message":
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            if not 2 <= len(node.args) <= 3 or set(keywords) - {"timeout"} or (len(node.args) == 3 and "timeout" in keywords):
+                return unsupported("`rospy.wait_for_message` needs a topic, a type and an optional timeout", "python.rospy.lifecycle")
+            timeout = node.args[2] if len(node.args) == 3 else keywords.get("timeout")
+            text = f"_doctor_ros_wait_for_message({receiver}, {_ref(node.args[0])}, {_ref(node.args[1])}"
+            text += f", timeout={_ref(timeout)})" if timeout is not None else ")"
+            c.pieces.add("wait_for_message")
+            add(node, text, "python.rospy.lifecycle")
+            return True
+        if name == "rospy.wait_for_service":
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            if not 1 <= len(node.args) <= 2 or set(keywords) - {"timeout"} or (len(node.args) == 2 and "timeout" in keywords):
+                return unsupported("`rospy.wait_for_service` needs a service name and an optional timeout", "python.rospy.service")
+            timeout = node.args[1] if len(node.args) == 2 else keywords.get("timeout")
+            text = f"_doctor_ros_wait_for_service({receiver}, {_ref(node.args[0])}"
+            text += f", timeout={_ref(timeout)})" if timeout is not None else ")"
+            c.pieces.add("wait_for_service")
+            add(node, text, "python.rospy.service")
+            return True
+        if name == "rospy.ServiceProxy":
+            if len(node.args) != 2 or node.keywords:
+                return unsupported("`rospy.ServiceProxy` has arguments with no rclpy client equivalent", "python.rospy.service")
+            add(node, f"{receiver}.create_client({_ref(node.args[1])}, {_ref(node.args[0])})", "python.rospy.service")
+            return True
+        key = _proxy_key(func, c.proxies)
+        if key is not None:
+            service_type = c.proxies[key].args[1]
+            if not node.args and not node.keywords:
+                request = f"{_ref(service_type)}.Request()"
+            elif len(node.args) == 1 and not node.keywords and isinstance(node.args[0], (ast.Name, ast.Attribute, ast.Call)):
+                request = _ref(node.args[0])  # a request object
+            else:
+                return unsupported(f"call of service proxy `{key}` passes request fields; build `{_segment(service_type, c.source)}.Request(...)` and call it through the client", "python.rospy.service")
+            c.pieces.add("call_service")
+            add(node, f"_doctor_ros_call_service({_ref(func)}, {request})", "python.rospy.service")
+            return True
+        return False
+
+    def _name_edits(
+        self,
+        c: _Context,
+        tree: ast.AST,
+        edits: list[_Edit],
+        todos: list[_Todo],
+        path: str,
+        robot_id: str | None,
+    ) -> None:
+        """Rules for names that are not calls."""
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                dotted = _dotted_name(node)
+                parent = c.parents.get(node)
+                if dotted in {"rospy.ROSInterruptException", "rospy.exceptions.ROSInterruptException"}:
+                    c.imports.append("from rclpy.executors import ExternalShutdownException")
+                    edits.append(self._edit_node(node, path, c.offsets, "ExternalShutdownException", "python.rospy.exception", robot_id))
+                elif dotted in {"rospy.ServiceException", "rospy.exceptions.ServiceException"}:
+                    c.pieces.add("call_service")
+                    edits.append(self._edit_node(node, path, c.offsets, "_DoctorRosServiceException", "python.rospy.exception", robot_id))
+                elif dotted is not None and dotted.startswith("rospy.") and not isinstance(parent, ast.Attribute) and not (isinstance(parent, ast.Call) and parent.func is node):
+                    todos.append(_Todo(node, "python.rospy.lifecycle", f"unsupported rospy name `{dotted}` was preserved"))
+                elif c.goal_status_imported and isinstance(node.value, ast.Name) and node.value.id == "GoalStatus" and node.attr.isupper():
+                    if node.attr in _GOAL_STATUS:
+                        _, end = _span(node, c.offsets)
+                        edits.append(_Edit(
+                            end - len(node.attr), end, _GOAL_STATUS[node.attr],
+                            RuleApplication("python.actionlib.move_base", path, path, "changed", SourceLocation(path, node.lineno, node.col_offset + 1), None, robot_id),
+                        ))
+                    else:
+                        todos.append(_Todo(node, "python.actionlib.move_base", f"GoalStatus.{node.attr} has no action_msgs.msg.GoalStatus equivalent"))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(("/gazebo/", "gazebo/")):
+                todos.append(_Todo(node, "python.gazebo.msgs", _gazebo_todo(f"topic or service {node.value}", [node.value])))
+
+    @staticmethod
+    def _comment_edits(
+        todos: Sequence[_Todo],
+        notes: Sequence[_Todo],
+        lines: Sequence[str],
+        offsets: Sequence[int],
+        parents: dict[ast.AST, ast.AST],
+    ) -> list[_Edit]:
+        """One comment line above the statement of each TODO and note.
+
+        A comment already present above the statement is not repeated, so
+        migrating a migrated file adds nothing.
+        """
+        edits: list[_Edit] = []
+        seen: set[tuple[int, str]] = set()
+        # Notes first, so a TODO is always the comment directly above its statement.
+        for marker, items in ((_NOTE_MARKER, notes), (_TODO_MARKER, todos)):
+            for item in items:
+                statement = _statement_of(item.node, parents)
+                if statement is None:
+                    continue
+                text = f"{marker}: {' '.join(item.reason.split())}"
+                if (statement.lineno, text) in seen or _comment_above(lines, statement.lineno, text):
+                    continue
+                seen.add((statement.lineno, text))
+                at = offsets[statement.lineno - 1]
+                edits.append(_Edit(at, at, f"{_indentation(lines, statement.lineno)}# {text}\n", None))
+        return edits
 
     @staticmethod
     def _todo_application(todo: _Todo, path: str, offsets: Sequence[int], robot_id: str | None) -> RuleApplication:
@@ -640,8 +1014,14 @@ def _dotted_name(node: ast.AST) -> str | None:
     return None
 
 
+class _Parents(dict):
+    """Child to parent map.  ``node_var`` names the node used outside Node methods."""
+
+    node_var = "node"
+
+
 def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
-    result: dict[ast.AST, ast.AST] = {}
+    result = _Parents()
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
             result[child] = parent
@@ -657,7 +1037,24 @@ def _receiver(node: ast.Call, parents: dict[ast.AST, ast.AST]) -> str:
                 return "self"
             break
         current = parent
-    return "node"
+    return getattr(parents, "node_var", "node")
+
+
+def _node_instance_variable(tree: ast.AST, classes: set[ast.ClassDef], parents: dict[ast.AST, ast.AST]) -> str | None:
+    """Variable holding the first module-level instance of a converted Node class."""
+    names = {cls.name for cls in classes}
+    for node in sorted((item for item in ast.walk(tree) if isinstance(item, ast.Assign)), key=lambda item: item.lineno):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id in names
+            and _enclosing_function(node, parents) is None
+        ):
+            return node.targets[0].id
+    return None
 
 
 def _action_targets(tree: ast.AST) -> set[str]:
@@ -772,7 +1169,7 @@ def _has_action_client(tree: ast.AST) -> bool:
 
 
 def _has_qos_call(tree: ast.AST) -> bool:
-    return any(isinstance(node, ast.Call) and _dotted_name(node.func) in {"rospy.Publisher", "rospy.Subscriber"} and any(keyword.arg == "queue_size" for keyword in node.keywords) for node in ast.walk(tree))
+    return any(isinstance(node, ast.Call) and _dotted_name(node.func) in {"rospy.Publisher", "rospy.Subscriber"} for node in ast.walk(tree))
 
 
 def _has_latched_qos(tree: ast.AST) -> bool:
@@ -808,11 +1205,296 @@ def _node_for_application(edit: _Edit, tree: ast.AST) -> ast.AST:
     return tree
 
 
-def _apply_edits(source: str, edits: Sequence[_Edit]) -> str:
-    result = source
-    for edit in sorted(edits, key=lambda item: item.start, reverse=True):
-        result = result[:edit.start] + edit.replacement + result[edit.end:]
+def _ref(node: ast.AST) -> str:
+    """Placeholder for the converted text of ``node`` inside an edit replacement."""
+    return f"\x00{node.lineno}:{node.col_offset}:{node.end_lineno}:{node.end_col_offset}\x00"  # type: ignore[attr-defined]
+
+
+_REF = re.compile("\x00(\\d+):(\\d+):(\\d+):(\\d+)\x00")
+
+
+def _select_edits(edits: Sequence[_Edit]) -> list[_Edit]:
+    """Drop a duplicate of an edit's span and edits that cross another edit's span.
+
+    Edits nested inside another edit stay: the outer replacement decides whether
+    it refers to them.
+    """
+    ordered = sorted(edits, key=lambda item: (item.start, item.start != item.end, -item.end, item.application.rule_id if item.application else ""))
+    selected: list[_Edit] = []
+    for edit in ordered:
+        if edit.start != edit.end:
+            if any(item.start != item.end and (item.start, item.end) == (edit.start, edit.end) for item in selected):
+                continue
+            if any(item.start != item.end and item.start < edit.start < item.end < edit.end for item in selected):
+                continue
+        selected.append(edit)
+    return selected
+
+
+def _apply_edits(source: str, edits: Sequence[_Edit], offsets: Sequence[int]) -> str:
+    return _stitch(source, 0, len(source), edits, offsets, frozenset(), True)
+
+
+def _stitch(
+    source: str,
+    low: int,
+    high: int,
+    edits: Sequence[_Edit],
+    offsets: Sequence[int],
+    active: frozenset[int],
+    top: bool,
+) -> str:
+    """``source[low:high]`` with the outermost edits inside that range applied."""
+    inside = [
+        edit for edit in edits
+        if low <= edit.start and edit.end <= high and id(edit) not in active and (top or edit.start != edit.end)
+    ]
+    inside.sort(key=lambda item: (item.start, item.start != item.end, -item.end))
+    parts: list[str] = []
+    cursor = low
+    for edit in inside:
+        if edit.start < cursor:
+            continue  # nested in an edit already applied; its replacement decides
+        parts.append(source[cursor:edit.start])
+        parts.append(_render(source, edit, edits, offsets, active | {id(edit)}))
+        cursor = edit.end
+    parts.append(source[cursor:high])
+    return "".join(parts)
+
+
+def _render(source: str, edit: _Edit, edits: Sequence[_Edit], offsets: Sequence[int], active: frozenset[int]) -> str:
+    text = edit.replacement
+    parts: list[str] = []
+    position = 0
+    for match in _REF.finditer(text):
+        parts.append(text[position:match.start()])
+        line, column, end_line, end_column = (int(group) for group in match.groups())
+        start = offsets[line - 1] + column
+        end = offsets[end_line - 1] + end_column
+        parts.append(_stitch(source, start, end, edits, offsets, active, False))
+        position = match.end()
+    parts.append(text[position:])
+    return "".join(parts)
+
+
+_TODO_MARKER = "TODO(doctor-ros)"
+_NOTE_MARKER = "NOTE(doctor-ros)"
+
+
+def _statement_of(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.stmt | None:
+    current: ast.AST | None = node
+    while current is not None and not isinstance(current, ast.stmt):
+        current = parents.get(current)
+    return current
+
+
+def _comment_above(lines: Sequence[str], lineno: int, text: str) -> bool:
+    index = lineno - 2
+    while index >= 0 and lines[index].strip().startswith("#"):
+        if text in lines[index]:
+            return True
+        index -= 1
+    return False
+
+
+def _unique_todos(todos: Sequence[_Todo], parents: dict[ast.AST, ast.AST]) -> list[_Todo]:
+    seen: set[tuple[object, str, str]] = set()
+    unique: list[_Todo] = []
+    for todo in todos:
+        statement = _statement_of(todo.node, parents)
+        key = (statement.lineno if statement is not None else id(todo.node), todo.rule_id, todo.reason)
+        if key not in seen:
+            seen.add(key)
+            unique.append(todo)
+    return unique
+
+
+def _preamble_position(tree: ast.Module, source: str, offsets: Sequence[int]) -> tuple[int, str]:
+    """Offset just after the last top-level import, and a prefix that ends that line."""
+    imports = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+    if imports:
+        at = offsets[imports[-1].end_lineno]  # type: ignore[index]
+    else:
+        body = tree.body
+        first = body[0] if body else None
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            first = body[1] if len(body) > 1 else None
+        at = offsets[first.lineno - 1] if first is not None else len(source)
+    return at, ("" if at == 0 or source[at - 1:at] == "\n" else "\n")
+
+
+def _init_anonymous(call: ast.Call) -> bool | None:
+    """The anonymous flag of init_node, or None when other keywords are present."""
+    value = False
+    for keyword in call.keywords:
+        if keyword.arg == "anonymous" and isinstance(keyword.value, ast.Constant) and isinstance(keyword.value.value, bool):
+            value = keyword.value.value
+        else:
+            return None
+    return value
+
+
+def _anonymous_expression(name: str) -> str:
+    # ROS 1 anonymous=True appended a suffix that differed per run; so does this.
+    return f"{name!r} + '_' + uuid.uuid4().hex[:8]"
+
+
+def _node_name_expression(tree: ast.AST) -> str | None:
+    """Python expression for the node name given to the first literal init_node."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _dotted_name(node.func) == "rospy.init_node" and node.args:
+            name = _literal_string(node.args[0])
+            if name:
+                return _anonymous_expression(name) if _init_anonymous(node) else repr(name)
+    return None
+
+
+def _name_expression_uses_uuid(expression: str | None) -> bool:
+    return expression is not None and "uuid." in expression
+
+
+def _service_proxies(tree: ast.AST) -> dict[str, ast.Call]:
+    """Variables and attributes assigned from ``rospy.ServiceProxy(name, type)``."""
+    proxies: dict[str, ast.Call] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _dotted_name(node.value.func) == "rospy.ServiceProxy" and len(node.value.args) >= 2:
+            for target in node.targets:
+                if isinstance(target, ast.Attribute):
+                    proxies[target.attr] = node.value
+                elif isinstance(target, ast.Name):
+                    proxies[target.id] = node.value
+    return proxies
+
+
+def _proxy_key(func: ast.AST, proxies: dict[str, ast.Call]) -> str | None:
+    if isinstance(func, ast.Name) and func.id in proxies:
+        return func.id
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "self" and func.attr in proxies:
+        return func.attr
+    return None
+
+
+def _is_blocking(tree: ast.AST, proxies: dict[str, ast.Call], action_targets: set[str]) -> bool:
+    """True when the file calls something that blocks its thread (a Blocking_Node)."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if _dotted_name(node.func) in _BLOCKING_CALLS or _proxy_key(node.func, proxies) is not None:
+            return True
+        if isinstance(node.func, ast.Attribute) and node.func.attr in _BLOCKING_ACTION_METHODS and _attribute_base(node.func) in action_targets:
+            return True
+    return False
+
+
+def _imports_goal_status(tree: ast.Module) -> bool:
+    return any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "actionlib_msgs.msg"
+        and {alias.name for alias in node.names} == {"GoalStatus"}
+        and all(alias.asname is None for alias in node.names)
+        for node in tree.body
+    )
+
+
+def _defines_methods(tree: ast.AST, names: set[str]) -> bool:
+    return any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names for node in ast.walk(tree))
+
+
+def _is_duration_expr(node: ast.AST, names: set[str]) -> bool:
+    if isinstance(node, ast.Call):
+        return _dotted_name(node.func) in {"rospy.Duration", "rospy.Duration.from_sec"}
+    if isinstance(node, ast.Name):
+        return node.id in names
+    return isinstance(node, ast.Attribute) and node.attr in names
+
+
+def _time_arguments(call: ast.Call) -> list[str] | None:
+    """Seconds and nanoseconds arguments of a rospy Time or Duration call."""
+    if call.keywords:
+        if call.args or {keyword.arg for keyword in call.keywords} - {"secs", "nsecs"}:
+            return None
+        values = {keyword.arg: _ref(keyword.value) for keyword in call.keywords}
+        return [values.get("secs", "0"), values["nsecs"]] if "nsecs" in values else [values["secs"]]
+    return [_ref(argument) for argument in call.args]
+
+
+def _bound_names(tree: ast.AST) -> set[str]:
+    """Every name the module binds somewhere: imports, definitions, assignments, parameters."""
+    bound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bound.add(node.id)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+    return bound
+
+
+def _restore_imports(tree: ast.Module, output: str) -> list[tuple[ast.stmt, str]]:
+    """Original imports whose name the migrated text still uses but no longer binds."""
+    try:
+        migrated = ast.parse(output)
+    except SyntaxError:
+        return []
+    bound = _bound_names(migrated)
+    loaded = {node.id for node in ast.walk(migrated) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+    restored: list[tuple[ast.stmt, str]] = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if (alias.asname or alias.name).split(".")[0] in loaded - bound:
+                    restored.append((node, f"import {alias.name}" + (f" as {alias.asname}" if alias.asname else "")))
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if (alias.asname or alias.name) in loaded - bound:
+                    restored.append((node, f"from {'.' * node.level}{node.module or ''} import {alias.name}" + (f" as {alias.asname}" if alias.asname else "")))
+    return restored
+
+
+def _finish_import_edits(tree: ast.Module, source: str, selected: list[_Edit], offsets: Sequence[int]) -> list[_Edit]:
+    """Make the import edits safe and repeatable.
+
+    Replacement lines that the file already imports are dropped, so migrating a
+    migrated file adds no duplicate.  An original import whose name the migrated
+    text still uses (a construct kept in place) stays alongside the new import.
+    An import left empty is removed together with its line.
+    """
+    spans = {_span(node, offsets): node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))}
+    edits = list(selected)
+    for index, edit in enumerate(edits):
+        if edit.application is not None and (edit.start, edit.end) in spans and edit.start != edit.end:
+            lines = [line for line in edit.replacement.split("\n") if line and not has_import(tree, line)]
+            edits[index] = _Edit(edit.start, edit.end, "\n".join(lines), edit.application)
+    for node, line in _restore_imports(tree, _apply_edits(source, edits, offsets)):
+        for index, edit in enumerate(edits):
+            if (edit.start, edit.end) == _span(node, offsets) and edit.application is not None:
+                edits[index] = _Edit(edit.start, edit.end, "\n".join(part for part in (edit.replacement, line) if part), edit.application)
+                break
+    result: list[_Edit] = []
+    for edit in edits:
+        if edit.application is not None and (edit.start, edit.end) in spans and edit.start != edit.end:
+            if edit.replacement == source[edit.start:edit.end]:
+                continue  # the import is already in its migrated form
+            if edit.replacement == "":
+                end = edit.end + (2 if source[edit.end:edit.end + 2] == "\r\n" else 1 if source[edit.end:edit.end + 1] == "\n" else 0)
+                edit = _Edit(edit.start, end, "", edit.application)
+        result.append(edit)
     return result
+
+
+def _gazebo_todo(subject: str, keys: Sequence[str]) -> str:
+    targets: list[str] = []
+    for key in keys:
+        mapping = _GAZEBO_MAPPINGS.get(key)
+        if mapping is not None and mapping[1] not in targets:
+            targets.append(mapping[1])
+    bridge = "; ".join(targets) or "the matching ros_gz_bridge topic or service under /world/<world>/ (see ros_gz_interfaces)"
+    return f"gazebo_msgs {subject} has no mechanical ros_gz equivalent; keep the code and configure {bridge}"
 
 
 __all__ = [

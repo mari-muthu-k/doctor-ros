@@ -29,8 +29,10 @@ def test_fixture_python_rules_convert_supported_constructs_and_preserve_comments
     assert "QoSProfile(depth=10, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)" in output
     assert "QoSProfile(depth=5)" in output
     assert "self.create_subscription(PoseStamped, \"goal\", self.goal_callback, QoSProfile(depth=3))" in output
-    assert "ActionClient(self, NavigateToPose, 'navigate_to_pose')" in output
-    assert "self.move_base.send_goal_async(goal)" in output
+    # The move_base client keeps its actionlib methods on a NavigateToPose ActionClient.
+    assert "self.move_base = _DoctorRosMoveBaseClient(self)" in output
+    assert "ActionClient(node, NavigateToPose, action_name)" in output
+    assert "self.move_base.send_goal(goal)" in output
     assert "NavigateToPose.Goal()" in output
     # MoveBaseGoal.target_pose is NavigateToPose.Goal.pose.
     assert "goal.pose.header.frame_id = self.map_frame" in output
