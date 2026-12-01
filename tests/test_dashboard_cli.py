@@ -64,7 +64,7 @@ def test_start_is_listed_and_existing_surface_is_unchanged():
     assert DASHBOARD_COMMAND == "start"
     assert COMMANDS == ("analyze", "migrate", "build", "verify", "fleet-config", "deploy")
     assert TOOL_NAMES == ("analyze", "migrate", "build", "verify", "fleet_config", "deploy")
-    assert doctor_ros.__version__ == "1.1.2"
+    assert doctor_ros.__version__ == "1.1.3"
 
 
 def test_main_runs_start_before_dispatch(monkeypatch, tmp_path):
