@@ -62,6 +62,7 @@ exclude = ["/dev"]
 "src/doctor_ros/data/jazzy-sim.Dockerfile" = "doctor_ros/data/jazzy-sim.Dockerfile"
 "src/doctor_ros/data/ros1_probe.py" = "doctor_ros/data/ros1_probe.py"
 "src/doctor_ros/data/ros2_probe.py" = "doctor_ros/data/ros2_probe.py"
+"src/doctor_ros/data/verify_fleet.py" = "doctor_ros/data/verify_fleet.py"
 "src/doctor_ros/data/doctor-ros-mark.svg" = "doctor_ros/data/doctor-ros-mark.svg"
 "src/doctor_ros/data/jazzy-snapshot.json" = "doctor_ros/data/jazzy-snapshot.json"
 "src/doctor_ros/data/overlays/aws_robomaker_hospital_world/CMakeLists.txt" = "doctor_ros/data/overlays/aws_robomaker_hospital_world/CMakeLists.txt"

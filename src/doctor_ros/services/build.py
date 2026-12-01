@@ -32,7 +32,8 @@ from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository, layout_of
 from doctor_ros.ports.git_layout import RepositoryNotFound
 from doctor_ros.ports.process import ProcessResult, ProcessRunner
-from doctor_ros.resources import bundled_resource
+from doctor_ros.data.vendored_sources import VendoredPackage, vendored_in
+from doctor_ros.resources import bundled_resource, read_verify_fleet
 from doctor_ros.domain.paths import normalize_repository_relative_path
 from .images import ImagePreparer
 from .missing_keys import (
@@ -41,6 +42,7 @@ from .missing_keys import (
     read_runtime_only_keys,
     read_workspace_manifests,
 )
+from .jazzy_dependencies import _dependency_names
 from .migration import MigrationService
 from .staging import StageCommitter
 
@@ -141,6 +143,78 @@ def _configured_timeout() -> float:
     except ValueError:
         return DEFAULT_BUILD_TIMEOUT
     return value if value > 0 and value != float("inf") else DEFAULT_BUILD_TIMEOUT
+
+
+VERIFICATION_CHECKS = ("py_compile", "banned_references", "launch_parse", "rosdep")
+
+
+def parse_verify_report(stdout: str) -> dict[str, Any] | None:
+    """The JSON report ``verify_fleet.py`` printed (its last JSON object line), or ``None``."""
+    for line in reversed((stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                report = json.loads(line)
+            except ValueError:
+                return None
+            return report if isinstance(report, dict) else None
+    return None
+
+
+def verification_failures(
+    report: Mapping[str, Any] | None,
+    unresolved_keys: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, list[dict[str, Any]]]:
+    """Failures per check: ``py_compile``, ``banned_references``, ``launch_parse``, ``rosdep``."""
+    report = report or {}
+    result: dict[str, list[dict[str, Any]]] = {}
+    for check in VERIFICATION_CHECKS[:3]:
+        section = report.get(check)
+        items = section.get("failures", []) if isinstance(section, Mapping) else []
+        result[check] = [dict(item) for item in items if isinstance(item, Mapping)]
+    result["rosdep"] = [dict(item) for item in unresolved_keys]
+    return result
+
+
+def verification_passed(colcon_exit_code: int | None, failures: Mapping[str, Sequence[Any]]) -> bool:
+    """Success only when colcon exits 0 and every check has zero failures."""
+    return colcon_exit_code == 0 and all(not failures.get(check) for check in VERIFICATION_CHECKS)
+
+
+def verification_diagnostics(failures: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[Diagnostic]:
+    """One diagnostic per failure, each naming the path (and line, error or key)."""
+    result: list[Diagnostic] = []
+    for item in failures.get("py_compile", ()):
+        line = f":{item['line']}" if item.get("line") else ""
+        result.append(BuildService._diagnostic(
+            "fleet_py_compile_failed",
+            f"py_compile failed for {item.get('path')}{line}.",
+            path=str(item.get("path")),
+            cause=str(item.get("error")),
+        ))
+    for item in failures.get("banned_references", ()):
+        line = f":{item['line']}" if item.get("line") else ""
+        result.append(BuildService._diagnostic(
+            "fleet_banned_reference",
+            f"leftover {item.get('reference')} reference at {item.get('path')}{line}.",
+            path=str(item.get("path")),
+            cause=str(item.get("text")),
+        ))
+    for item in failures.get("launch_parse", ()):
+        result.append(BuildService._diagnostic(
+            "fleet_launch_parse_failed",
+            f"the ROS 2 launch parser failed to load {item.get('path')}.",
+            path=str(item.get("path")),
+            cause=str(item.get("error")),
+        ))
+    for item in failures.get("rosdep", ()):
+        result.append(BuildService._diagnostic(
+            "unresolved_rosdep_key",
+            f"rosdep cannot resolve key {item.get('rosdep_key')} declared by package {item.get('package')}.",
+            configured_value=str(item.get("rosdep_key")),
+            cause=str(item.get("package")),
+        ))
+    return result
 
 
 class BuildService:
@@ -494,7 +568,11 @@ class BuildService:
         timeout: float | None,
         resolve_gate: Callable[[ProcessResult], bool] | None = None,
         skip_keys: Callable[[ProcessResult], Sequence[str]] | None = None,
+        vendored: Sequence[VendoredPackage] = (),
     ) -> tuple[ProcessResult, ProcessResult]:
+        extra: dict[str, Any] = {"verify_script": read_verify_fleet()}
+        if vendored:
+            extra["vendored"] = tuple(vendored)
         try:
             return runtime.run_build(
                 image,
@@ -505,19 +583,43 @@ class BuildService:
                 timeout=timeout,
                 resolve_gate=resolve_gate,
                 skip_keys=skip_keys,
+                **extra,
             )
         except TypeError:
             return runtime.run_build(image, layout, environment)
 
     @staticmethod
+    def _vendored_dependencies(mount: Path) -> tuple[VendoredPackage, ...]:
+        """Source_Table packages that a Fleet package.xml depends on and the Fleet does not provide."""
+        names: set[str] = set()
+        provided: set[str] = set()
+        for path in sorted(Path(mount).rglob("package.xml")):
+            if not path.is_file() or any(part in {"build", "install", "log"} for part in path.parts):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+                names |= _dependency_names(text)
+                provided.add(WorkspaceLayoutDetector._package_name(path))
+            except (OSError, UnicodeDecodeError, WorkspaceLayoutError):
+                continue
+        return tuple(item for item in vendored_in(names) if item.name not in provided)
+
+    @staticmethod
     def _missing_keys(
-        resolve: ProcessResult | None, mount: Path
+        resolve: ProcessResult | None,
+        mount: Path,
+        vendored: frozenset[str] = frozenset(),
     ) -> tuple[list[MissingRosdepKey] | None, str | None]:
-        """Return ``(list, None)`` or ``(None, reason)`` when the list is unavailable."""
+        """Return ``(list, None)`` or ``(None, reason)`` when the list is unavailable.
+
+        Vendored packages are workspace packages, so their keys are never missing.
+        """
         if resolve is None:
             return None, "the container runtime did not run the rosdep resolve step"
         try:
             keys = parse_missing_keys(resolve, read_workspace_manifests(mount), read_runtime_only_keys(mount))
+            if keys is not None and vendored:
+                keys = [item for item in keys if item.rosdep_key not in vendored]
         except Exception as exc:  # unreadable workspace; fall back to the normal path
             return None, f"the rosdep resolve output could not be checked: {exc}"
         if keys is None:
@@ -540,6 +642,40 @@ class BuildService:
         """
         blocking = {item.rosdep_key for item in BuildService._blocking(keys)}
         return sorted({item.rosdep_key for item in keys or () if item.runtime_only} - blocking)
+
+    def _verify_fleet(
+        self,
+        verify: ProcessResult | None,
+        missing: list[MissingRosdepKey] | None,
+        payload: dict[str, Any],
+    ) -> list[Diagnostic]:
+        """Judge the post-colcon checks; the report is added to ``payload`` as ``verification``."""
+        # Every unresolved build or exec key fails the build, runtime-only ones included.
+        unresolved = [item.to_dict() for item in missing or ()]
+        if verify is None:
+            payload["verification"] = {"status": "not_run", "rosdep": {"failures": unresolved}}
+            return verification_diagnostics({"rosdep": unresolved})
+        report = parse_verify_report(verify.stdout)
+        diagnostics: list[Diagnostic] = []
+        if report is None:
+            diagnostics.extend(self._runtime_result_diagnostics(verify, "fleet verification", self.timeout))
+            diagnostics.append(self._diagnostic(
+                "fleet_verification_unavailable",
+                "fleet verification produced no JSON report, so the build cannot be reported as a success.",
+                cause=verify.stderr or verify.stdout,
+            ))
+        failures = verification_failures(report, unresolved) if report is not None else {"rosdep": unresolved}
+        diagnostics.extend(verification_diagnostics(failures))
+        payload["verification"] = {
+            "status": "unavailable" if report is None else (
+                "passed" if verification_passed(0, failures) else "failed"
+            ),
+            "process": self._process_data(verify),
+            "report": report,
+            "failure_counts": {check: len(failures.get(check, ())) for check in VERIFICATION_CHECKS},
+            "rosdep": {"failures": unresolved},
+        }
+        return diagnostics
 
     def _write_log(self, payload: Mapping[str, Any]) -> Diagnostic | None:
         try:
@@ -676,6 +812,13 @@ class BuildService:
                 ))
             else:
                 if self._prepare_image(runtime, configuration, diagnostics, operations):
+                    vendored = self._vendored_dependencies(mount)
+                    vendored_names = frozenset(item.name for item in vendored)
+                    if vendored:
+                        payload["vendored_packages"] = [
+                            {"name": item.name, "git_url": item.git_url, "commit": item.commit}
+                            for item in vendored
+                        ]
                     while True:
                         try:
                             run = self._run_build(
@@ -687,9 +830,14 @@ class BuildService:
                                 configuration.output_mode,
                                 self.timeout,
                                 # False stops the runtime before rosdep install and colcon.
-                                lambda resolved: not self._blocking(self._missing_keys(resolved, mount)[0]),
+                                lambda resolved: not self._blocking(
+                                    self._missing_keys(resolved, mount, vendored_names)[0]
+                                ),
                                 # Runtime-only missing keys are skipped by rosdep install.
-                                lambda resolved: self._runtime_gaps(self._missing_keys(resolved, mount)[0]),
+                                lambda resolved: self._runtime_gaps(
+                                    self._missing_keys(resolved, mount, vendored_names)[0]
+                                ),
+                                vendored,
                             )
                             rosdep, colcon = run[0], run[1]
                             resolve = getattr(run, "resolve", None)
@@ -702,7 +850,35 @@ class BuildService:
                             ))
                             break
 
-                        missing, unavailable_reason = self._missing_keys(resolve, mount)
+                        vendor_failure = getattr(run, "vendor_failure", None)
+                        vendor_steps = list(getattr(run, "vendor_steps", ()) or ())
+                        if vendor_steps:
+                            payload["vendored_steps"] = [
+                                {
+                                    "package": step["package"],
+                                    "step": step["step"],
+                                    "process": self._process_data(step["process"]),
+                                }
+                                for step in vendor_steps
+                            ]
+                        if vendor_failure is not None:
+                            failed = vendor_failure["process"]
+                            build_runs.append({
+                                "attempt": len(build_runs),
+                                "vendor": f"{vendor_failure['package']}: {vendor_failure['step']} failed",
+                                "rosdep_install": "not run",
+                                "colcon": "not run",
+                            })
+                            diagnostics.append(self._diagnostic(
+                                "vendored_package_failed",
+                                f"vendored package {vendor_failure['package']} failed at step "
+                                f"{vendor_failure['step']}; colcon was not run.",
+                                configured_value=str(vendor_failure["package"]),
+                                cause=failed.stderr or failed.stdout,
+                            ))
+                            break
+
+                        missing, unavailable_reason = self._missing_keys(resolve, mount, vendored_names)
                         if self._blocking(missing):
                             listed = [item.to_dict() for item in missing]
                             build_runs.append({
@@ -767,6 +943,9 @@ class BuildService:
                         if colcon.succeeded:
                             if payload["fix_attempts"]:
                                 payload["fix_attempts"][-1]["remaining_failure"] = None
+                            diagnostics.extend(self._verify_fleet(
+                                getattr(run, "verify", None), missing, payload
+                            ))
                             break
 
                         runtime_diagnostics = self._runtime_result_diagnostics(colcon, "colcon build", self.timeout)

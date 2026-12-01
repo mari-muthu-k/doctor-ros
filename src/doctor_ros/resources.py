@@ -108,6 +108,11 @@ def read_demo_script(name: str) -> str:
     return read_bundled_resource(name)
 
 
+def read_verify_fleet() -> str:
+    """Return the in-container Fleet verification script ``verify_fleet.py``."""
+    return read_bundled_resource("verify_fleet.py")
+
+
 def read_probe(name: str) -> str:
     """Return a bundled in-container probe script (``ros1_probe.py`` or ``ros2_probe.py``)."""
     if name not in ("ros1_probe.py", "ros2_probe.py"):

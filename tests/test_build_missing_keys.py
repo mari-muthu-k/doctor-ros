@@ -155,7 +155,7 @@ def _runtime_workspace(root: Path) -> None:
     (folder / "package.xml").write_text(
         '<package format="3"><name>hospital_world</name>'
         "<depend>std_msgs</depend>"
-        "<exec_depend>aws_robomaker_hospital_world</exec_depend>"
+        "<exec_depend>ghost_runtime_lib</exec_depend>"
         "</package>\n",
         encoding="utf-8",
     )
@@ -163,23 +163,44 @@ def _runtime_workspace(root: Path) -> None:
 
 def test_runtime_only_missing_key_is_skipped_and_colcon_runs(tmp_path):
     _runtime_workspace(tmp_path)
-    runtime = SkipRecordingRuntime([_resolve("aws_robomaker_hospital_world")])
+    runtime = SkipRecordingRuntime([_resolve("ghost_runtime_lib")])
     result, payload = _build(tmp_path, runtime)
 
     assert runtime.colcon_runs == 1 and runtime.rosdep_installs == 1
-    assert runtime.skipped == [("aws_robomaker_hospital_world",)]
+    assert runtime.skipped == [("ghost_runtime_lib",)]
     assert payload["missing_keys"] == [
-        {"package": "hospital_world", "rosdep_key": "aws_robomaker_hospital_world", "runtime_only": True},
+        {"package": "hospital_world", "rosdep_key": "ghost_runtime_lib", "runtime_only": True},
     ]
-    assert payload["runtime_gaps"] == ["aws_robomaker_hospital_world"]
+    assert payload["runtime_gaps"] == ["ghost_runtime_lib"]
     assert result.data["missing_keys"] == payload["missing_keys"]
-    # colcon passed, but a key was skipped: the workspace is not complete at runtime.
-    assert result.outcome == "incomplete" and payload["outcome"] == "incomplete"
+    # colcon passed, but an exec key is unresolved: the verification fails the build.
+    assert result.outcome == "failure" and payload["outcome"] == "failure"
+    assert any(
+        item.code == "unresolved_rosdep_key" and item.configured_value == "ghost_runtime_lib"
+        and item.cause == "hospital_world"
+        for item in result.diagnostics
+    )
+
+
+def test_vendored_package_key_is_a_workspace_package_not_a_missing_key(tmp_path):
+    folder = tmp_path / "src" / "hospital_world"
+    folder.mkdir(parents=True)
+    (folder / "package.xml").write_text(
+        '<package format="3"><name>hospital_world</name>'
+        "<exec_depend>aws_robomaker_hospital_world</exec_depend></package>\n",
+        encoding="utf-8",
+    )
+    runtime = SkipRecordingRuntime([_resolve("aws_robomaker_hospital_world")])
+    result, payload = _build(tmp_path, runtime)
+    assert runtime.colcon_runs == 1
+    assert payload.get("missing_keys", []) == []
+    assert payload["vendored_packages"][0]["name"] == "aws_robomaker_hospital_world"
+    assert result.outcome == "success"
 
 
 def test_runtime_only_skip_with_failing_colcon_is_failure(tmp_path):
     _runtime_workspace(tmp_path)
-    runtime = SkipRecordingRuntime([_resolve("aws_robomaker_hospital_world")], colcon_results=[(1, "compiler error")])
+    runtime = SkipRecordingRuntime([_resolve("ghost_runtime_lib")], colcon_results=[(1, "compiler error")])
     result, payload = _build(tmp_path, runtime)
     assert runtime.colcon_runs == 1
     assert result.outcome == "failure"
@@ -191,16 +212,16 @@ def test_build_time_missing_key_still_stops_the_build(tmp_path):
     (tmp_path / "src" / "hospital_world" / "package.xml").write_text(
         '<package format="3"><name>hospital_world</name>'
         "<build_depend>ghost_lib</build_depend>"
-        "<exec_depend>aws_robomaker_hospital_world</exec_depend>"
+        "<exec_depend>ghost_runtime_lib</exec_depend>"
         "</package>\n",
         encoding="utf-8",
     )
-    runtime = SkipRecordingRuntime([_resolve("ghost_lib", "aws_robomaker_hospital_world")])
+    runtime = SkipRecordingRuntime([_resolve("ghost_lib", "ghost_runtime_lib")])
     result, payload = _build(tmp_path, runtime)
     assert runtime.colcon_runs == 0 and runtime.rosdep_installs == 0
     assert result.outcome == "failure"
     assert [(i["rosdep_key"], i.get("runtime_only", False)) for i in payload["missing_keys"]] == [
-        ("aws_robomaker_hospital_world", True), ("ghost_lib", False),
+        ("ghost_lib", False), ("ghost_runtime_lib", True),
     ]
 
 

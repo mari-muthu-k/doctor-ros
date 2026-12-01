@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shlex
+import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 from typing import Callable, ContextManager, Iterator, Literal, Mapping, Protocol, Sequence
 
 from .process import ProcessResult, ProcessRunner
+from doctor_ros.data.vendored_sources import VendoredPackage, overlay_destination
 from doctor_ros.domain.models import WorkspaceLayout
 
 
@@ -68,9 +72,13 @@ class ContainerRuntime(Protocol):
         timeout: float | None = None,
         resolve_gate: Callable[[ProcessResult], bool] | None = None,
         skip_keys: Callable[[ProcessResult], Sequence[str]] | None = None,
+        vendored: Sequence[VendoredPackage] = (),
+        verify_script: str | None = None,
     ) -> tuple[ProcessResult, ProcessResult]: ...
 
 
+VENDOR_DIR = "/ws/vendor"
+VERIFY_SCRIPT_PATH = "/ws/verify_fleet.py"
 ROSDEP_RESOLVE_BODY = (
     'keys_file=$(mktemp); '
     'rosdep keys --from-paths src --ignore-src > "$keys_file"; resolve_rc=$?; '
@@ -98,10 +106,27 @@ class BuildRun(tuple):
     """
 
     resolve: ProcessResult | None
+    # Additive fields: the vendored-source steps (each ``{"package", "step",
+    # "process"}``), the failed one if any, and the post-colcon verify_fleet run.
+    vendor_steps: tuple[dict, ...]
+    vendor_failure: dict | None
+    verify: ProcessResult | None
 
-    def __new__(cls, rosdep: ProcessResult, colcon: ProcessResult, resolve: ProcessResult | None = None):
+    def __new__(
+        cls,
+        rosdep: ProcessResult,
+        colcon: ProcessResult,
+        resolve: ProcessResult | None = None,
+        *,
+        vendor_steps: Sequence[dict] = (),
+        vendor_failure: dict | None = None,
+        verify: ProcessResult | None = None,
+    ):
         instance = super().__new__(cls, (rosdep, colcon))
         instance.resolve = resolve
+        instance.vendor_steps = tuple(vendor_steps)
+        instance.vendor_failure = vendor_failure
+        instance.verify = verify
         return instance
 
 
@@ -229,8 +254,19 @@ class _CliContainerRuntime:
         timeout: float | None = None,
         resolve_gate: Callable[[ProcessResult], bool] | None = None,
         skip_keys: Callable[[ProcessResult], Sequence[str]] | None = None,
+        vendored: Sequence[VendoredPackage] = (),
+        verify_script: str | None = None,
     ) -> tuple[ProcessResult, ProcessResult]:
         """Run rosdep then colcon inside one container.
+
+        ``vendored`` packages are cloned at their pinned commit into
+        ``/ws/vendor`` (the source mount at ``/ws/src`` is read-only) and get
+        their overlay files before rosdep and colcon run; both then also read
+        ``vendor``, so the packages count as workspace packages. A failed
+        step stops the run before colcon and is reported in
+        ``BuildRun.vendor_failure``. When colcon exits 0 and ``verify_script``
+        is given, it is copied in and run in the same container
+        (``BuildRun.verify``).
 
         ``resolve_gate`` receives the resolve step result; when it returns
         False, ``rosdep install`` and ``colcon build`` are not executed.
@@ -254,17 +290,35 @@ class _CliContainerRuntime:
                 f"build container could not be started: {started.stderr.strip() or started.stdout.strip() or 'no container id returned'}"
             )
         try:
-            resolve = self._exec(container, ROSDEP_RESOLVE_COMMAND, timeout=timeout)
+            vendor_steps: list[dict] = []
+            source_paths = "src"
+            if vendored:
+                failure = self._prepare_vendored(container, vendored, vendor_steps, timeout)
+                if failure is not None:
+                    skipped = f"skipped because vendored package {failure['package']} failed at {failure['step']}"
+                    return BuildRun(
+                        ProcessResult(executable=self.name, argv=(), stderr=f"rosdep install {skipped}", exit_code=None),
+                        ProcessResult(executable=self.name, argv=(), stderr=f"colcon {skipped}", exit_code=None),
+                        None,
+                        vendor_steps=vendor_steps,
+                        vendor_failure=failure,
+                    )
+                source_paths = "src " + VENDOR_DIR.rsplit("/", 1)[1]
+            resolve_command = ROSDEP_RESOLVE_COMMAND
+            if vendored:
+                resolve_command = resolve_command.replace("--from-paths src ", f"--from-paths {source_paths} ", 1)
+            resolve = self._exec(container, resolve_command, timeout=timeout)
             if resolve_gate is not None and not resolve_gate(resolve):
                 skipped = "skipped because rosdep keys are missing"
                 return BuildRun(
                     ProcessResult(executable=self.name, argv=(), stderr=f"rosdep install {skipped}", exit_code=None),
                     ProcessResult(executable=self.name, argv=(), stderr=f"colcon {skipped}", exit_code=None),
                     resolve,
+                    vendor_steps=vendor_steps,
                 )
             # The container only builds, so exec_depend packages are not installed.
             install = (
-                "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y"
+                f"source /opt/ros/jazzy/setup.bash && rosdep install --from-paths {source_paths} --ignore-src -y"
                 + "".join(f" --dependency-types {kind}" for kind in BUILD_DEPENDENCY_TYPES)
             )
             skipped_keys = tuple(skip_keys(resolve)) if skip_keys is not None else ()
@@ -278,15 +332,90 @@ class _CliContainerRuntime:
                     argv=(),
                     stderr="colcon skipped because rosdep failed",
                     exit_code=None,
-                ), resolve)
+                ), resolve, vendor_steps=vendor_steps)
             colcon = self._exec(
                 container,
                 "source /opt/ros/jazzy/setup.bash && colcon build",
                 timeout=timeout,
             )
-            return BuildRun(rosdep, colcon, resolve)
+            verify = None
+            if colcon.succeeded and verify_script is not None:
+                verify = self._verify_fleet(container, verify_script, vendored, timeout)
+            return BuildRun(rosdep, colcon, resolve, vendor_steps=vendor_steps, verify=verify)
         finally:
             self._run(("rm", "--force", container), timeout=60)
+
+    def _copy_in(self, container: str, directory: Path, destination: str, *, timeout: float | None) -> ProcessResult:
+        """Copy the contents of a host directory into ``destination`` in the container."""
+        return self._run(("cp", f"{directory}{os.sep}.", f"{container}:{destination}"), timeout=timeout)
+
+    def _prepare_vendored(
+        self,
+        container: str,
+        vendored: Sequence[VendoredPackage],
+        steps: list[dict],
+        timeout: float | None,
+    ) -> dict | None:
+        """Clone, check out and overlay each package; return the first failure."""
+        data = files("doctor_ros").joinpath("data")
+        for package in vendored:
+            target = f"{VENDOR_DIR}/{package.name}"
+            quoted = shlex.quote(target)
+            actions = (
+                ("clone", lambda: self._exec(
+                    container,
+                    f"mkdir -p {shlex.quote(VENDOR_DIR)} && git clone --quiet --no-checkout "
+                    f"--branch {shlex.quote(package.branch)} {shlex.quote(package.git_url)} {quoted}",
+                    timeout=timeout,
+                )),
+                ("checkout", lambda: self._exec(
+                    container,
+                    f"git -C {quoted} checkout --quiet --detach {shlex.quote(package.commit)}",
+                    timeout=timeout,
+                )),
+                ("overlay", lambda: self._apply_overlay(container, package, data, target, timeout)),
+            )
+            for step, action in actions:
+                try:
+                    result = action()
+                except Exception as exc:  # overlay resource unreadable or host copy failed
+                    result = ProcessResult(
+                        executable=self.name, argv=(), stderr=f"{type(exc).__name__}: {exc}", exit_code=1
+                    )
+                record = {"package": package.name, "step": step, "process": result}
+                steps.append(record)
+                if not result.succeeded:
+                    return record
+        return None
+
+    def _apply_overlay(self, container: str, package: VendoredPackage, data, target: str, timeout) -> ProcessResult:
+        with tempfile.TemporaryDirectory() as scratch:
+            for relative in package.overlay_files:
+                destination = Path(scratch, *overlay_destination(package, relative).split("/"))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(data.joinpath(*relative.split("/")).read_bytes())
+            return self._copy_in(container, Path(scratch), target, timeout=timeout)
+
+    def _verify_fleet(
+        self,
+        container: str,
+        script: str,
+        vendored: Sequence[VendoredPackage],
+        timeout: float | None,
+    ) -> ProcessResult:
+        with tempfile.TemporaryDirectory() as scratch:
+            Path(scratch, "verify_fleet.py").write_text(script, encoding="utf-8", newline="\n")
+            copied = self._copy_in(container, Path(scratch), "/ws", timeout=timeout)
+        if not copied.succeeded:
+            return copied
+        exclude = "".join(f" --exclude {shlex.quote(item.name)}" for item in vendored)
+        return self._exec(
+            container,
+            "source /opt/ros/jazzy/setup.bash && "
+            "{ [ ! -f /ws/install/setup.bash ] || source /ws/install/setup.bash; } && "
+            f"python3 {VERIFY_SCRIPT_PATH} --src /ws/src --install /ws/install{exclude}",
+            timeout=timeout,
+        )
 
 
 class _CliContainerSession:
