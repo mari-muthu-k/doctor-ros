@@ -8,7 +8,8 @@ from pathlib import PurePosixPath
 from typing import Any, Collection, Literal, Mapping
 
 from doctor_ros.resources import JazzySnapshot
-from doctor_ros.rules.jazzy_rename import RENAME_TABLE
+# The table must agree with what migrate writes, so it uses migrate's mapping.
+from doctor_ros.rules.metadata_rules import _ros2_dependency
 from .repository import manifest_package_name
 
 DependencyClass = Literal["workspace", "renamed", "on jazzy", "system key", "not on jazzy"]
@@ -68,15 +69,17 @@ def classify(
     package: str,
     snapshot: JazzySnapshot,
     workspace: Collection[str] = (),
+    uses_cpp: bool = False,
 ) -> DependencyClass:
     """First match wins: workspace, renamed, on jazzy, system key, not on jazzy.
 
     ``workspace`` holds the names of the packages found in the analyzed repository.
-    A package never counts as a workspace dependency of itself.
+    A package never counts as a workspace dependency of itself. "renamed" means
+    migrate maps the name to another package or drops it (the row's ros2_target is then None). ``uses_cpp`` is True when the package depends on roscpp.
     """
     if dependency != package and dependency in workspace:
         return "workspace"
-    if dependency in RENAME_TABLE:
+    if _ros2_dependency(dependency, uses_cpp) != dependency:
         return "renamed"
     if dependency in snapshot.packages:
         return "on jazzy"
@@ -121,10 +124,12 @@ def build_dependency_table(
         for package in packages or ():
             robots_of.setdefault(package, []).append(robot)
 
+    cpp_packages = frozenset(name for name, deps in parsed if "roscpp" in deps)
     rows = []
     for package, dependency in sorted(pairs):
-        kind = classify(dependency, package, snapshot, workspace)
-        target = RENAME_TABLE[dependency].ros2_target if kind == "renamed" else None
+        uses_cpp = package in cpp_packages
+        kind = classify(dependency, package, snapshot, workspace, uses_cpp)
+        target = _ros2_dependency(dependency, uses_cpp) if kind == "renamed" else None
         rows.append(DependencyRow(package, dependency, kind, target, tuple(sorted(set(robots_of.get(package, ()))))))
     counts = {kind: sum(1 for row in rows if row.dependency_class == kind) for kind in DEPENDENCY_CLASSES}
     return DependencyTable(snapshot.snapshot_date, counts, tuple(rows))

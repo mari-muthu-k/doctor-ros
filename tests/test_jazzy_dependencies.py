@@ -51,6 +51,22 @@ def test_renamed_row_has_target_and_others_do_not():
     assert by_dep["rclcpp"].ros2_target is None
 
 
+def test_dependencies_migrate_converts_are_classified_with_the_migrate_mapping():
+    from doctor_ros.rules.metadata_rules import _ros2_dependency
+
+    names = ("catkin", "rospy", "message_generation", "message_runtime", "actionlib", "move_base_msgs")
+    python = build_dependency_table({"a/package.xml": manifest("a", *names)}, SNAPSHOT)
+    cpp = build_dependency_table({"b/package.xml": manifest("b", "roscpp", *names)}, SNAPSHOT)
+    for table, uses_cpp in ((python, False), (cpp, True)):
+        rows = {row.dependency: row for row in table.rows}
+        for name in (*names, *(("roscpp",) if uses_cpp else ())):
+            assert rows[name].dependency_class == "renamed", name
+            assert rows[name].ros2_target == _ros2_dependency(name, uses_cpp), name
+    assert {row.dependency: row.ros2_target for row in python.rows}["actionlib"] is None
+    assert {row.dependency: row.ros2_target for row in cpp.rows}["actionlib"] == "rclcpp_action"
+    assert {row.dependency: row.ros2_target for row in python.rows}["rospy"] == "rclpy"
+
+
 def test_counts_sum_to_rows_with_zero_for_empty_classes():
     table = build_dependency_table({"a/package.xml": manifest("a", "rclcpp", "std_msgs")}, SNAPSHOT)
     assert table.snapshot_date == "2026-01-02"
