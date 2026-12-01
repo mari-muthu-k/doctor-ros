@@ -41,6 +41,16 @@ The Kiro docs do not yet describe how a Power ships steering files or hooks. If 
 With this Power, Kiro keeps its messages short: results in one line plus a few bullets, and one precise question when it needs a decision.
 The rule is in the steering file, in every skill and in the MCP server's `initialize` instructions.
 
+## Updating the power
+
+After you update the power to a new release, the MCP server can fail to connect for up to about 10 minutes, because `uvx` still uses its cached PyPI index, which does not list the new version. If the server shows an error after an update, run this once:
+
+```
+uvx --refresh --from doctor-ros-mcp==<version> doctor-ros --help
+```
+
+Then click **Retry** on the server in the MCP servers panel.
+
 ## Example fleets
 
 Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). It is included here as a git submodule at `examples/`. The first fleet is `hospital_fleets`: three carts in the AWS RoboMaker hospital world that share one narrow corridor, where only one robot fits at a time. It runs on plain ROS 1 with no traffic control, so the carts deadlock. A `corridor_watch` node logs deadlocks, collisions and aborted goals. It is the "before" for the Open-RMF traffic demo.
