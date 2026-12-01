@@ -150,6 +150,12 @@ class LaunchContext:
     package_roots: Mapping[str, str] = field(default_factory=dict)
     launch_files: frozenset[str] = frozenset()
     use_sim_time: bool = False
+    # Model names that Fleet packages or Vendored_Packages provide (resolved through GZ_SIM_RESOURCE_PATH);
+    # used by the Gazebo converter to decide which world model:// URIs stay unchanged.
+    provided_models: frozenset[str] = frozenset()
+    # Robot description file name (for example medical_bot.urdf.xacro) -> workspace path of its
+    # generated ros_gz_bridge YAML. A spawn of that description gets a parameter_bridge node.
+    bridge_files: Mapping[str, str] = field(default_factory=dict)
 
 
 class _Converter:
@@ -164,6 +170,7 @@ class _Converter:
         self.arg_names: set[str] = set()
         self.needs_sim_time_arg = False
         self.move_base_count = 0
+        self.source_text = ""
         self.stem = PurePosixPath(source_path).name
         for suffix in (".launch.xml", ".launch"):
             if self.stem.endswith(suffix):
@@ -548,7 +555,26 @@ class _Converter:
         attributes["args"] = " ".join(mapped)
         node = ET.Element("node", attributes)
         self.convert_node_children(element, node)
-        return [node, *notes]
+        return [node, *self.bridge_nodes(element, attributes), *notes]
+
+    def bridge_nodes(self, spawn: ET.Element, spawn_attributes: dict[str, str]) -> list[ET.Element]:
+        """A ros_gz_bridge node per generated bridge YAML whose robot description this launch file uses."""
+        if self.ctx is None or not self.ctx.bridge_files:
+            return []
+        nodes: list[ET.Element] = []
+        for description, config in sorted(self.ctx.bridge_files.items()):
+            if description not in self.source_text:
+                continue
+            attributes = {"pkg": "ros_gz_bridge", "exec": "parameter_bridge"}
+            base = spawn_attributes.get("name") or f"{self.stem}_{PurePosixPath(config).stem}"
+            attributes["name"] = f"{base}_bridge" if "name" in spawn_attributes else base
+            for key in ("namespace", "if", "unless"):
+                if key in spawn_attributes:
+                    attributes[key] = spawn_attributes[key]
+            bridge = ET.Element("node", attributes)
+            bridge.append(ET.Element("param", {"name": "config_file", "value": self.params_file_reference(config)}))
+            nodes.append(bridge)
+        return nodes
 
     def lifecycle_manager(self, element: ET.Element, node_name: str) -> ET.Element:
         attributes = {"pkg": "nav2_lifecycle_manager", "exec": "lifecycle_manager", "name": f"lifecycle_manager_{node_name}"}
@@ -812,6 +838,7 @@ def _convert(
         return _todo_result(source_path, source, "launch root is not <launch>")
 
     converter = _Converter(source_path, package_name, context)
+    converter.source_text = source
     # Arguments given to an <include> belong to the included file, so only direct declarations count.
     declared = {arg.attrib["name"] for arg in _declared_args(root) if "name" in arg.attrib}
     converter.arg_names = set(declared)

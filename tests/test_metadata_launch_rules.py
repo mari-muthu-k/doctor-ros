@@ -230,12 +230,13 @@ def test_parse_failures_and_unsupported_constructs_are_byte_preserving_todos():
 
 def test_rule_engine_has_stable_allow_list_and_sorted_repeatable_dispatch():
     engine = MigrationRuleEngine()
-    assert engine.rule_ids[-5:] == (
+    assert engine.rule_ids[-6:] == (
         "metadata.package_format_3",
         "metadata.ament_cmake",
         "metadata.ament_python",
         "interfaces.rosidl",
         "launch.ros2_xml",
+        "gazebo.harmonic",
     )
     sources = [("b/package.xml", "<package format=\"3\" />"), ("a/unknown.txt", "value\n")]
     first = engine.apply_many(sources, robot_id="robot_1")

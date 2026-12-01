@@ -20,6 +20,7 @@ from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
+from doctor_ros.rules.gazebo_rules import bridge_plan, vendored_world_models
 from doctor_ros.rules.launch_rules import LaunchContext
 from .jazzy_dependencies import _dependency_names
 from .outcome import outcome as stage_outcome, scan_todo_markers
@@ -141,6 +142,8 @@ class MigrationService:
 
     def _launch_context(self, paths: Iterable[str]) -> LaunchContext:
         """Fleet knowledge for the launch converter: package roots, launch files, sim time."""
+        paths = tuple(paths)
+        package_of = self._package_names(paths)
         roots: dict[str, str] = {}
         launch_files: list[str] = []
         for path in paths:
@@ -162,7 +165,46 @@ class MigrationService:
                     break
             except Exception:
                 continue
-        return LaunchContext(self.filesystem.read_text, roots, frozenset(launch_files), use_sim_time)
+        return LaunchContext(
+            self.filesystem.read_text, roots, frozenset(launch_files), use_sim_time,
+            provided_models=self._provided_models(paths),
+            bridge_files=self._bridge_files(paths, roots, package_of),
+        )
+
+    def _provided_models(self, paths: tuple[str, ...]) -> frozenset[str]:
+        """Models that Fleet packages (``models/<name>/``) and Vendored_Packages provide."""
+        names: set[str] = set()
+        try:
+            for item in self.filesystem.walk("."):
+                parts = PurePosixPath(_normal_path(item)).parts
+                if any(part in _REWRITE_SKIP_PARTS for part in parts):
+                    continue
+                for index, part in enumerate(parts[:-2]):
+                    if part == "models":
+                        names.add(parts[index + 1])
+                        break
+        except Exception:
+            pass
+        for package in self._vendored_dependencies(paths):
+            names |= vendored_world_models(package.name)
+        return frozenset(names)
+
+    def _bridge_files(self, paths: tuple[str, ...], roots: dict[str, str], package_of: dict[str, str]) -> dict[str, str]:
+        """Description file name -> path of the ros_gz_bridge YAML the Gazebo converter generates for it."""
+        bridges: dict[str, str] = {}
+        for path in paths:
+            if not path.endswith((".urdf", ".xacro")):
+                continue
+            try:
+                source = self.filesystem.read_text(path)
+            except Exception:
+                continue
+            package = package_of.get(path)
+            root = roots.get(package) if package else None
+            plan = bridge_plan(path, source, None if root is None else (root or "."))
+            if plan is not None:
+                bridges[PurePosixPath(path).name] = plan.path
+        return bridges
 
     def _rewrite_launch_references(self, renames: dict[str, str], skip: set[str]) -> list[str]:
         """Replace every old launch file name with its new name in all Fleet text files."""

@@ -166,6 +166,7 @@ class MigrationRuleEngine:
 
     def __init__(self, python_rules: PythonAstMigration | None = None, cpp_rules: CppRuleEngine | None = None):
         from .launch_rules import LaunchXmlRule, _convert as _convert_launch
+        from .gazebo_rules import GazeboHarmonicRule, convert_gazebo
         from .metadata_rules import CMakeAmentRule, InterfaceRule, PackageFormatRule, PythonPackagingRule
 
         self.python_rules = python_rules or PythonAstMigration()
@@ -176,12 +177,17 @@ class MigrationRuleEngine:
             LaunchXmlRule.spec,
             transform=lambda path, source, package_name=None: _convert_launch(path, source, package_name, self.launch_context),
         )
+        gazebo_spec = replace(
+            GazeboHarmonicRule.spec,
+            transform=lambda path, source, package_name=None: convert_gazebo(path, source, package_name, self.launch_context),
+        )
         self.structured_rules = (
             PackageFormatRule.spec,
             CMakeAmentRule.spec,
             PythonPackagingRule.spec,
             InterfaceRule.spec,
             launch_spec,
+            gazebo_spec,
         )
         self.rules = self.PYTHON_SPECS + self.CPP_SPECS
         self.all_rules = self.rules + self.structured_rules
