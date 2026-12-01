@@ -109,11 +109,37 @@ def test_plugin_json_conforms_to_agent_plugins_1_0_0():
 def test_mcp_json_runs_the_pinned_server_with_uvx():
     assert _validate(ROOT / "mcp.json", "mcp.schema.json") == []
     config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
-    [server] = config["mcpServers"].values()
+    server = config["mcpServers"]["doctor-ros"]
     assert server == {"type": "stdio", "command": "uvx", "args": [f"doctor-ros-mcp=={__version__}"]}
     assert " " not in server["command"]
     for field in ("env", "disabled", "autoApprove", "disabledTools"):
         assert field not in server
+
+
+def test_mcp_json_declares_exactly_doctor_ros_and_context7():
+    config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
+    assert set(config["mcpServers"]) == {"doctor-ros", "context7"}
+    assert len(config["mcpServers"]) == 2
+
+
+def test_readme_has_context7_section_with_key_steps_and_rate_limit_pointer():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "\n## Context7 documentation lookups\n" in readme
+    assert readme.index("\n## Dashboard\n") < readme.index("\n## Context7 documentation lookups\n")
+    assert "If Context7 reports a rate limit, add your own API key as described below." in readme
+    assert "To add an API key:" in readme
+    assert '"Authorization": "Bearer <your key>"' in readme
+    assert "The key is never stored in this repository." in readme
+
+
+def test_context7_entry_is_keyless_streamable_http():
+    config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
+    assert config["mcpServers"]["context7"] == {
+        "type": "streamable-http",
+        "url": "https://mcp.context7.com/mcp",
+    }
+    assert "headers" not in config["mcpServers"]["context7"]
+    assert _validate(ROOT / "mcp.json", "mcp.schema.json") == []
 
 
 # -- skills, steering and hook -----------------------------------------------------------------
@@ -138,7 +164,7 @@ def test_open_dashboard_skill_runs_the_pinned_dashboard_command():
     _, body = _front_matter(ROOT / "skills" / "open-dashboard" / "SKILL.md")
     assert f"uvx --from doctor-ros-mcp=={__version__} doctor-ros start" in body
     config = json.loads((ROOT / "mcp.json").read_text(encoding="utf-8"))
-    [server] = config["mcpServers"].values()
+    server = config["mcpServers"]["doctor-ros"]
     assert f"doctor-ros-mcp=={__version__}" in server["args"]
 
 

@@ -1,0 +1,36 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Add the `context7` server entry and update the single-server tests": [
+      {
+        "executionId": "ef6c07b0-98e7-48c9-934f-45a7e9acb1d1",
+        "chatSessionId": "sess_95f5cbd1-b71d-4e96-8e9d-91ae4cfae5ee",
+        "timestamp": 1796087174107
+      },
+      {
+        "executionId": "ef6c07b0-98e7-48c9-934f-45a7e9acb1d1",
+        "chatSessionId": "sess_95f5cbd1-b71d-4e96-8e9d-91ae4cfae5ee",
+        "timestamp": 1796087363962
+      }
+    ],
+    "1.2 Add the README \"Context7 documentation lookups\" section": [
+      {
+        "executionId": "ef6c07b0-98e7-48c9-934f-45a7e9acb1d1",
+        "chatSessionId": "sess_95f5cbd1-b71d-4e96-8e9d-91ae4cfae5ee",
+        "timestamp": 1796087388335
+      },
+      {
+        "executionId": "ef6c07b0-98e7-48c9-934f-45a7e9acb1d1",
+        "chatSessionId": "sess_95f5cbd1-b71d-4e96-8e9d-91ae4cfae5ee",
+        "timestamp": 1796087685116
+      }
+    ],
+    "1. Context7 in `mcp.json`, existing test updates and README section": [
+      {
+        "executionId": "ef6c07b0-98e7-48c9-934f-45a7e9acb1d1",
+        "chatSessionId": "sess_95f5cbd1-b71d-4e96-8e9d-91ae4cfae5ee",
+        "timestamp": 1796087685166
+      }
+    ]
+  }
+}

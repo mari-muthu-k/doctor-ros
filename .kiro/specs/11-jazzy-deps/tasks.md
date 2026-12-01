@@ -6,14 +6,14 @@ Adds Context7 as a second MCP server for the Agent, and a Jazzy-aware dependency
 
 ## Tasks
 
-- [ ] 1. Context7 in `mcp.json`, existing test updates and README section
-  - [ ] 1.1 Add the `context7` server entry and update the single-server tests
+- [x] 1. Context7 in `mcp.json`, existing test updates and README section
+  - [x] 1.1 Add the `context7` server entry and update the single-server tests
     - In `mcp.json`, add the `context7` entry (`type` `streamable-http`, `url` `https://mcp.context7.com/mcp`, no `headers` key); leave the `doctor-ros` entry byte for byte unchanged
     - Rewrite `test_mcp_json_runs_the_pinned_server_with_uvx` in `tests/test_power_package.py` and `test_shipped_mcp_json_pins_the_published_server` in `tests/test_example_fleet_preservation.py` to look up `config["mcpServers"]["doctor-ros"]` by key
     - Add tests in `tests/test_power_package.py`: `mcpServers` has exactly the keys `doctor-ros` and `context7`, type and URL of `context7`, no `headers` and no secret, `mcp.json` validates against `tests/fixtures/power/mcp.schema.json`
     - _Requirements: 1.1, 1.2, 1.3, 1.6, 1.7_
 
-  - [ ] 1.2 Add the README "Context7 documentation lookups" section
+  - [x] 1.2 Add the README "Context7 documentation lookups" section
     - Add the section after "Dashboard" as drafted in the design: what Context7 is used for, that it works without a key, the steps to add an API key in the user's own MCP settings, the rate-limit pointer to those steps, and that the key is never stored in this repository
     - Add phrase assertions in `tests/test_power_package.py` for the section heading, the rate-limit pointer and the "never stored in this repository" statement
     - _Requirements: 1.4, 1.5, 8.2_
