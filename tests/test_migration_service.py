@@ -117,3 +117,77 @@ def test_migration_service_repeats_cleanly_without_creating_extra_artifacts(tmp_
     assert sorted(path.relative_to(tmp_path).as_posix() for path in (tmp_path / "migration").rglob("*") if path.is_file()) == [
         "migration/changes.json", "migration/changes.md"
     ]
+
+
+# --- 12-full-convert, task 2.2: outcome and TODO accounting ---
+
+import tempfile  # noqa: E402
+
+from hypothesis import given, settings, strategies as st  # noqa: E402
+
+from doctor_ros.services.outcome import TODO_MARKER, outcome, scan_todo_markers  # noqa: E402
+
+
+def _marker_file(index: int, texts: list[str]) -> str:
+    return "".join(f"# {TODO_MARKER}: {text}\nx = {number}\n" for number, text in enumerate(texts)) or "x = 0\n"
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.integers(min_value=0, max_value=500))
+def test_property_17_outcome_follows_open_count(count):
+    # Feature: 12-full-convert, Property 17: Outcome and TODO accounting
+    assert outcome(count) == ("success" if count == 0 else "incomplete")
+
+
+_TEXT = st.from_regex(r"[a-z][a-z ]{0,15}[a-z]", fullmatch=True)
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.data())
+def test_property_17_rescan_lists_exactly_the_remaining_markers(data):
+    # Feature: 12-full-convert, Property 17: Outcome and TODO accounting
+    files = data.draw(st.lists(st.lists(_TEXT, min_size=1, max_size=3), min_size=1, max_size=4))
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for index, texts in enumerate(files):
+            (root / f"n{index}.py").write_text(_marker_file(index, texts), encoding="utf-8")
+        filesystem = FileSystemAdapter(root)
+        before = scan_todo_markers(filesystem)
+        assert len(before) == sum(len(texts) for texts in files)
+
+        remaining = []
+        for index, texts in enumerate(files):
+            keep = [text for text in texts if data.draw(st.booleans())]
+            remaining.extend((f"n{index}.py", text) for text in keep)
+            (root / f"n{index}.py").write_text(_marker_file(index, keep), encoding="utf-8")
+        after = scan_todo_markers(filesystem)
+
+        assert sorted((m.source_path, m.reason.split(": ", 1)[1]) for m in after) == sorted(remaining)
+        assert outcome(len(after)) == ("success" if not remaining else "incomplete")
+
+
+def _migrate(root: Path):
+    git = RecordingGit(root)
+    context = StageContext(root, "main", "ros2-jazzy", "baseline")
+    return MigrationService(git, FileSystemAdapter(root)).migrate(MigrationRequest(context, robot_id="robot_1"))
+
+
+def test_open_todo_markers_make_migration_incomplete_until_resolved(tmp_path):
+    note = tmp_path / "notes.txt"
+    note.write_text(f"{TODO_MARKER}: check the planner\nkeep\n{TODO_MARKER}: check the map\n", encoding="utf-8")
+
+    first = _migrate(tmp_path)
+    assert first.outcome == "incomplete"
+    assert first.data["todo_count"] == 2
+    assert len(first.data["todos"]) == 2
+    assert "Open TODOs: 2" in (tmp_path / "migration" / "changes.md").read_text(encoding="utf-8")
+
+    note.write_text(f"keep\n{TODO_MARKER}: check the map\n", encoding="utf-8")
+    second = _migrate(tmp_path)
+    assert second.outcome == "incomplete"
+    assert second.data["todo_count"] == 1
+
+    note.write_text("keep\n", encoding="utf-8")
+    third = _migrate(tmp_path)
+    assert third.outcome == "success"
+    assert third.data["todo_count"] == 0

@@ -18,6 +18,7 @@ from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
+from .outcome import outcome as stage_outcome, scan_todo_markers
 from .repository import manifest_package_name
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
@@ -232,6 +233,11 @@ class MigrationService:
                     payload,
                 )
 
+        # Rescan first, so a TODO the user already resolved is not reported open.
+        try:
+            marker_todos = scan_todo_markers(self.filesystem)
+        except Exception:
+            marker_todos = []
         changes: list[MigrationChange] = []
         todos: list[TodoMarker] = []
         applications: list[dict[str, Any]] = []
@@ -321,6 +327,15 @@ class MigrationService:
             if result.todos and outcome == "success":
                 outcome = "incomplete"
 
+        # A file whose rules report TODOs again already counts them; other open markers are added.
+        reported_paths = {item.source_path for item in todos}
+        for marker in marker_todos:
+            if marker.source_path not in reported_paths:
+                todos.append(marker)
+                changes.append(MigrationChange(marker.rule_id, marker.source_path, marker.source_path, "todo", marker.reason, effective_robot_id))
+        if outcome != "failure":
+            outcome = stage_outcome(len(todos))
+
         changes.sort(key=lambda item: (item.source_path, item.rule_id, item.status, item.reason or ""))
         todos.sort(key=lambda item: (item.source_path, item.rule_id, item.reason))
         applications.sort(key=lambda item: (
@@ -337,6 +352,7 @@ class MigrationService:
             "migration_branch": context.migration_branch,
             "changes": [item.to_dict() for item in changes],
             "todos": [item.to_dict() for item in todos],
+            "todo_count": len(todos),
             "applications": applications,
             "applied_rule_ids": sorted(applied_ids),
             "diagnostics": [item.to_dict() for item in diagnostics],
@@ -433,6 +449,8 @@ class MigrationService:
                 f"(`{change['rule_id']}`, `{status}`){reason}"
             )
         lines.extend(["", "## TODO Markers", ""])
+        if payload.get("todos"):
+            lines.extend([f"Open TODOs: {len(payload['todos'])}", ""])
         for todo in payload.get("todos", []):
             robot = f" [{todo['robot_id']}]" if todo.get("robot_id") else ""
             lines.append(f"- `{todo['source_path']}` (`{todo['rule_id']}`){robot}: {todo['reason']}")

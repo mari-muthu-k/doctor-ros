@@ -222,3 +222,110 @@ def test_f_empty_fleet_configuration_section_says_none_found(tmp_path: Path):
     markdown = (root / "migration" / "analysis.md").read_text(encoding="utf-8")
     section = markdown.split("## Fleet configuration files", 1)[1].split("## Unresolved", 1)[0]
     assert "No fleet configuration files were found." in section
+
+
+# --- 12-full-convert, task 2.2: topic templates and outcome accounting ---
+
+import keyword  # noqa: E402
+import types  # noqa: E402
+
+from hypothesis import given, settings, strategies as st  # noqa: E402
+
+from doctor_ros.services.analysis import _AnalysisState  # noqa: E402
+
+_VARIABLE = st.from_regex(r"[a-z][a-z0-9_]{0,6}", fullmatch=True).filter(
+    lambda name: not keyword.iskeyword(name) and name not in {"rospy", "String", "run", "items", "self"}
+)
+_SEGMENT = st.from_regex(r"/[a-z][a-z0-9_]{0,6}", fullmatch=True)
+
+
+def _analyze_source(source: str) -> _AnalysisState:
+    service = AnalysisService(types.SimpleNamespace(root=Path(".")))
+    state = _AnalysisState([], [], [], [], set(), set(), {})
+    service._analyze_python(state, "node.py", source)
+    return state
+
+
+def _topic_expression(style: str, segments: list[str], variables: list[str]) -> tuple[str, str]:
+    """Return the Python expression and the template it should produce."""
+    pieces = [segments[0]]
+    for variable, segment in zip(variables, segments[1:]):
+        pieces.append("\0" + variable + "\0")
+        pieces.append(segment)
+    template = "".join(p.replace("\0" + p.strip("\0") + "\0", "{" + p.strip("\0") + "}") if p.startswith("\0") else p for p in pieces)
+    if style == "percent":
+        body = "".join("%s" if p.startswith("\0") else p for p in pieces)
+        args = ", ".join(variables)
+        return f"'{body}' % ({args},)", template
+    if style == "format":
+        body = "".join("{}" if p.startswith("\0") else p for p in pieces)
+        return f"'{body}'.format({', '.join(variables)})", template
+    body = "".join("{" + p.strip("\0") + "}" if p.startswith("\0") else p for p in pieces)
+    return f"f'{body}'", template
+
+
+@st.composite
+def _template_case(draw):
+    variables = draw(st.lists(_VARIABLE, min_size=1, max_size=3, unique=True))
+    segments = draw(st.lists(_SEGMENT, min_size=len(variables) + 1, max_size=len(variables) + 1))
+    style = draw(st.sampled_from(["percent", "format", "fstring"]))
+    scope = draw(st.sampled_from(["parameter", "loop"]))
+    return style, segments, variables, scope
+
+
+def _publisher_source(expression: str, variables: list[str], scope: str, times: int = 1) -> str:
+    calls = "".join(f"        rospy.Publisher({expression}, String, queue_size=10)\n" for _ in range(times))
+    if scope == "parameter":
+        return f"import rospy\nfrom std_msgs.msg import String\n\ndef run({', '.join(variables)}):\n{calls}"
+    loops = f"    for {', '.join(variables)}, in items:\n"
+    return f"import rospy\nfrom std_msgs.msg import String\n\ndef run(items):\n{loops}{calls}"
+
+
+@settings(max_examples=100, deadline=None)
+@given(_template_case(), st.integers(min_value=1, max_value=3))
+def test_property_4_topic_templates(case, repeats):
+    # Feature: 12-full-convert, Property 4: Topic templates
+    style, segments, variables, scope = case
+    expression, template = _topic_expression(style, segments, variables)
+    state = _analyze_source(_publisher_source(expression, variables, scope, repeats))
+    assert state.unresolved == []
+    assert list(state.templates) == [template]
+    assert state.templates[template] == {"template": template, "variables": variables}
+    assert template.count("{") == len(variables)
+
+
+@settings(max_examples=100, deadline=None)
+@given(_VARIABLE, _SEGMENT, st.sampled_from(["concat", "call", "outside", "attribute"]))
+def test_property_4_other_expressions_are_unresolved(variable, segment, kind):
+    # Feature: 12-full-convert, Property 4: Topic templates
+    expression = {
+        "concat": f"'{segment}/' + {variable}",
+        "call": f"make_topic({variable})",
+        "outside": f"'{segment}/%s' % other_{variable}",
+        "attribute": f"'{segment}/{{}}'.format(self.{variable})",
+    }[kind]
+    state = _analyze_source(_publisher_source(expression, [variable], "parameter"))
+    assert state.templates == {}
+    assert len(state.unresolved) == 1
+
+
+def test_topic_templates_are_reported_and_not_unresolved(tmp_path: Path):
+    source = (
+        "import rospy\nfrom std_msgs.msg import Pose\n\n"
+        "def run(carts):\n    for cart in carts:\n"
+        "        rospy.Subscriber('/%s/amcl_pose' % cart, Pose, cb)\n"
+        "        rospy.Subscriber(f'/{cart}/amcl_pose', Pose, cb)\n"
+        "        rospy.Subscriber(get_name(), Pose, cb)\n"
+    )
+    result = _run_analysis(_repo_with_files(tmp_path, {"nav.py": source}))
+    payload = json.loads((tmp_path / "repo" / "migration" / "analysis.json").read_text(encoding="utf-8"))
+    assert result.outcome == "incomplete"
+    assert payload["unresolved_count"] == 1
+    assert payload["topic_templates"] == [{"template": "/{cart}/amcl_pose", "variables": ["cart"]}]
+    assert "/{cart}/amcl_pose" in (tmp_path / "repo" / "migration" / "analysis.md").read_text(encoding="utf-8")
+
+
+def test_analysis_with_no_unresolved_names_is_success(tmp_path: Path):
+    source = "import rospy\nfrom std_msgs.msg import String\nrospy.Publisher('/a', String, queue_size=10)\n"
+    result = _run_analysis(_repo_with_files(tmp_path, {"a.py": source}))
+    assert result.outcome == "success"

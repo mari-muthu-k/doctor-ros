@@ -30,7 +30,18 @@ from .compose_robots import ComposeLaunch, ComposeRobotReader
 from doctor_ros.resources import JazzySnapshotError, load_jazzy_snapshot
 from .jazzy_dependencies import DEPENDENCY_CLASSES, DependencyManifestError, build_dependency_table
 from .map_images import MapImageError, read_pgm_header
-from .rospy_calls import ROSPY_SIGNATURES, bind_call, literal_scalar, literal_string, name_parameter, qos_keys
+from .outcome import outcome as stage_outcome, scan_todo_markers
+from .rospy_calls import (
+    ROSPY_SIGNATURES,
+    bind_call,
+    literal_scalar,
+    literal_string,
+    name_parameter,
+    parent_map,
+    qos_keys,
+    scope_names,
+    topic_template,
+)
 from .setup import SetupService
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
@@ -173,6 +184,8 @@ class _AnalysisState:
     robot_sources: dict[str, tuple[SourceLocation, ...]] = field(default_factory=dict)
     # (including launch name, included launch name, <arg> values set on the include)
     include_edges: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
+    # Topic name templates such as /{cart}/amcl_pose, one entry per distinct template.
+    templates: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.fleet_endpoints is None:
@@ -396,6 +409,7 @@ class AnalysisService:
 
     def _analyze_python(self, state: _AnalysisState, path: str, source: str) -> None:
         tree = self.python_parser.parse(source, path=path)
+        parents = parent_map(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 function = _expr_name(node.func) or ""
@@ -414,7 +428,13 @@ class AnalysisService:
                     name = literal_string(bound.get(name_parameter(call_type)))
                     type_parameter = ROSPY_SIGNATURES[call_type][0][1]
                     message_type = _expr_name(bound.get(type_parameter))
-                    if not name:
+                    template = None if name else topic_template(bound.get(name_parameter(call_type)), scope_names(node, parents))
+                    if template is not None:
+                        text, variables = template
+                        if text not in state.templates:
+                            state.templates[text] = {"template": text, "variables": variables}
+                            state.inventory.append({"path": path, "category": "topic_template", "source_location": SourceLocation(path, node.lineno, node.col_offset + 1).to_dict(), "name": text, "variables": variables})
+                    elif not name:
                         self._record_unresolved(state, path, f"{kind} name", "name is not a string literal", getattr(node, "lineno", None))
                     else:
                         qos: dict[str, str] = {}
@@ -919,7 +939,14 @@ class AnalysisService:
                     row["ros2_target"] or "", ", ".join(row["robots"]),
                 )
                 lines.append("| " + " | ".join(str(cell).replace("|", "\\|") for cell in cells) + " |")
+        templates = result.get("topic_templates") or []
+        if templates:
+            lines.extend(["", "## Topic templates", ""])
+            for item in templates:
+                lines.append(f"- `{item['template']}` (variables: {', '.join(item['variables'])})")
         lines.extend(["", "## Unresolved", ""])
+        if result.get("unresolved"):
+            lines.extend([f"Unresolved names: {len(result['unresolved'])}", ""])
         for item in result.get("unresolved", []):
             lines.append(f"- `{item['source_location']['path']}`: `{item['field']}`. {item['reason']}")
         return "\n".join(lines) + "\n"
@@ -945,6 +972,11 @@ class AnalysisService:
         if not available or context is None:
             return AnalysisResult("failure", context_diagnostics, migration_branch=None, committed=False)
         state = _AnalysisState([], [], list(context_diagnostics), [], set(), set(), {})
+        # Rescan first, so a TODO resolved since the last stage is not reported open.
+        try:
+            open_todos = scan_todo_markers(self.filesystem)
+        except Exception:
+            open_todos = []
         branch_failure = self._ensure_branch(context)
         if branch_failure is not None:
             return AnalysisResult(
@@ -1005,10 +1037,13 @@ class AnalysisService:
         self._apply_compose_robots(state)
         self._apply_map_yaml(state)
         fleet = self._build_fleet(state, request)
-        outcome = "incomplete" if state.unresolved else "success"
+        outcome = stage_outcome(len(state.unresolved))
         payload: dict[str, Any] = {
             "schema_version": 1,
             "outcome": outcome,
+            "unresolved_count": len(state.unresolved),
+            "topic_templates": sorted(state.templates.values(), key=lambda item: item["template"]),
+            "open_todos": [item.to_dict() for item in open_todos],
             "migration_branch": context.migration_branch,
             "inventory": sorted(state.inventory, key=lambda item: (str(item.get("path", "")), str(item.get("category", "")), str(item.get("name", "")))),
             "fleet_interface": fleet.to_dict(),
