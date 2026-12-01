@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shlex
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,6 +67,7 @@ class ContainerRuntime(Protocol):
         output_mode: Literal["external_volume", "gitignored_paths"] = "external_volume",
         timeout: float | None = None,
         resolve_gate: Callable[[ProcessResult], bool] | None = None,
+        skip_keys: Callable[[ProcessResult], Sequence[str]] | None = None,
     ) -> tuple[ProcessResult, ProcessResult]: ...
 
 
@@ -225,11 +227,14 @@ class _CliContainerRuntime:
         output_mode: Literal["external_volume", "gitignored_paths"] = "external_volume",
         timeout: float | None = None,
         resolve_gate: Callable[[ProcessResult], bool] | None = None,
+        skip_keys: Callable[[ProcessResult], Sequence[str]] | None = None,
     ) -> tuple[ProcessResult, ProcessResult]:
         """Run rosdep then colcon inside one container.
 
         ``resolve_gate`` receives the resolve step result; when it returns
         False, ``rosdep install`` and ``colcon build`` are not executed.
+        ``skip_keys`` receives the same result and returns the rosdep keys
+        that ``rosdep install`` skips (``--skip-keys``).
 
         The packages ``rosdep install`` adds must still exist when ``colcon
         build`` runs, so both steps execute in the same long-lived container,
@@ -256,11 +261,12 @@ class _CliContainerRuntime:
                     ProcessResult(executable=self.name, argv=(), stderr=f"colcon {skipped}", exit_code=None),
                     resolve,
                 )
-            rosdep = self._exec(
-                container,
-                "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y",
-                timeout=timeout,
-            )
+            install = "source /opt/ros/jazzy/setup.bash && rosdep install --from-paths src --ignore-src -y"
+            skipped_keys = tuple(skip_keys(resolve)) if skip_keys is not None else ()
+            if skipped_keys:
+                # Keys are untrusted workspace data; one quoted shell word.
+                install += " --skip-keys " + shlex.quote(" ".join(skipped_keys))
+            rosdep = self._exec(container, install, timeout=timeout)
             if not rosdep.succeeded:
                 return BuildRun(rosdep, ProcessResult(
                     executable=self.name,

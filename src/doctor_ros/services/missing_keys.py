@@ -35,13 +35,18 @@ class MissingRosdepKey:
     rosdep_key: str
     ros2_target: str | None = None
     documentation_url: str | None = None
+    # True when the package declares the key only in <exec_depend>: colcon does
+    # not need it, so the build skips it and reports a runtime gap.
+    runtime_only: bool = False
 
-    def to_dict(self) -> dict[str, str]:
-        data = {"package": self.package, "rosdep_key": self.rosdep_key}
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"package": self.package, "rosdep_key": self.rosdep_key}
         if self.ros2_target is not None:
             data["ros2_target"] = self.ros2_target
         if self.documentation_url is not None:
             data["documentation_url"] = self.documentation_url
+        if self.runtime_only:
+            data["runtime_only"] = True
         return data
 
 
@@ -54,13 +59,17 @@ def _unquote(key: str) -> str:
 def parse_missing_keys(
     resolve_output: Any,
     manifests: Mapping[str, frozenset[str]],
+    runtime_only: Mapping[str, frozenset[str]] | None = None,
 ) -> list[MissingRosdepKey] | None:
     """Return the sorted, deduplicated missing keys, or ``None`` if unparsable.
 
     ``resolve_output`` is the ProcessResult-like ``resolve`` of a build run (any
     object with ``stdout`` and ``stderr`` text) or a plain string with the
-    combined output. ``manifests`` maps package name to its declared keys.
+    combined output. ``manifests`` maps package name to its declared keys and
+    ``runtime_only`` maps package name to the keys it declares only in
+    ``<exec_depend>``.
     """
+    runtime_only = runtime_only or {}
     if isinstance(resolve_output, str):
         stdout, stderr = resolve_output, ""
     else:
@@ -98,17 +107,19 @@ def parse_missing_keys(
     result: list[MissingRosdepKey] = []
     for package, key in sorted(found):
         entry = RENAME_TABLE.get(key)
-        result.append(
-            MissingRosdepKey(package, key, entry.ros2_target, entry.doc_url)
-            if entry is not None
-            else MissingRosdepKey(package, key)
-        )
+        result.append(MissingRosdepKey(
+            package,
+            key,
+            entry.ros2_target if entry is not None else None,
+            entry.doc_url if entry is not None else None,
+            runtime_only=key in runtime_only.get(package, frozenset()),
+        ))
     return result
 
 
-def read_workspace_manifests(root: Path) -> dict[str, frozenset[str]]:
-    """Map package name to declared dependency names from ``package.xml`` files."""
-    manifests: dict[str, set[str]] = {}
+def _read_tagged_manifests(root: Path) -> dict[str, dict[str, set[str]]]:
+    """Map package name to {dependency name: tags declaring it}."""
+    manifests: dict[str, dict[str, set[str]]] = {}
     paths = sorted(
         path for path in Path(root).rglob("package.xml")
         if path.is_file() and not any(part in _EXCLUDED_DIRS for part in path.parts)
@@ -121,8 +132,21 @@ def read_workspace_manifests(root: Path) -> dict[str, frozenset[str]]:
         name_node = tree.getroot().find("name")
         name = (name_node.text or "").strip() if name_node is not None else ""
         name = name or path.parent.name
-        keys = manifests.setdefault(name, set())
+        keys = manifests.setdefault(name, {})
         for node in tree.getroot():
             if node.tag in DEPENDENCY_TAGS and node.text and node.text.strip():
-                keys.add(node.text.strip())
-    return {name: frozenset(keys) for name, keys in manifests.items()}
+                keys.setdefault(node.text.strip(), set()).add(node.tag)
+    return manifests
+
+
+def read_workspace_manifests(root: Path) -> dict[str, frozenset[str]]:
+    """Map package name to declared dependency names from ``package.xml`` files."""
+    return {name: frozenset(keys) for name, keys in _read_tagged_manifests(root).items()}
+
+
+def read_runtime_only_keys(root: Path) -> dict[str, frozenset[str]]:
+    """Map package name to the dependency names it declares only in ``<exec_depend>``."""
+    return {
+        name: frozenset(key for key, tags in keys.items() if tags == {"exec_depend"})
+        for name, keys in _read_tagged_manifests(root).items()
+    }
