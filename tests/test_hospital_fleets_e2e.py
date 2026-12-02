@@ -26,7 +26,8 @@ from doctor_ros.services.scope import ScopeStatusProvider
 
 from test_fixture_migration_e2e import FakeJazzyRuntime
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "hospital_fleets"
+from example_fleet import HOSPITAL_FLEET as EXAMPLE, needs_hospital_fleet
+
 PACKAGE = "src/hospital_fleets"
 TODO_FILES = {
     f"{PACKAGE}/move_base_hospital.launch.xml",
@@ -35,7 +36,7 @@ TODO_FILES = {
 }
 ROS1_USE = re.compile(r"^\s*(?:import\s+(?:rospy|actionlib|tf)\b|from\s+(?:rospy|actionlib|tf|move_base_msgs|actionlib_msgs|gazebo_msgs)\b)|\b(?:rospy|actionlib)\.")
 
-pytestmark = pytest.mark.skipif(not EXAMPLE.is_dir(), reason="examples/hospital_fleets is missing")
+pytestmark = needs_hospital_fleet
 
 
 def _git(root: Path, *arguments: str) -> str:

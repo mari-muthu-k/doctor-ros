@@ -23,13 +23,15 @@ from doctor_ros.rules.launch_rules import LaunchContext
 from doctor_ros.rules.metadata_rules import _ros2_dependency
 from doctor_ros.services.migration import MigrationService
 
+from example_fleet import HOSPITAL_FLEET as FLEET, needs_hospital_fleet
+
 VENDORED = next(iter(SOURCE_TABLE))
 
-FLEET = Path(__file__).resolve().parents[1] / "examples" / "hospital_fleets"
 MAPPED = ["dwa-local-planner", "amcl", "map-server", "move-base", "gazebo-ros"]
 UNMAPPED = ["zzz-not-a-ros-package", "qqq-other"]
 
 
+@needs_hospital_fleet
 def test_hospital_dockerfile_converts():
     source = (FLEET / "Dockerfile").read_text(encoding="utf-8")
     result = convert_dockerfile("Dockerfile", source)
@@ -86,6 +88,7 @@ def test_unparsable_dockerfile_is_unchanged_and_named():
         assert "deploy/Dockerfile" in result.reason
 
 
+@needs_hospital_fleet
 def test_hospital_compose_converts():
     source = (FLEET / "docker-compose.yaml").read_text(encoding="utf-8")
     result = convert_compose("docker-compose.yaml", source)

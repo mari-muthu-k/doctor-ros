@@ -17,7 +17,8 @@ from doctor_ros.rules.launch_rules import LaunchContext, convert_launch_xml
 from doctor_ros.rules.nav2_params import build_nav2_params
 from doctor_ros.services.migration import MigrationService
 
-FLEET = Path(__file__).resolve().parents[1] / "examples" / "hospital_fleets"
+from example_fleet import HOSPITAL_FLEET as FLEET, needs_hospital_fleet as needs_fleet
+
 PKG_DIR = "src/hospital_fleets"
 
 IDENT = st.from_regex(r"[a-z][a-z0-9_]{0,7}", fullmatch=True)
@@ -217,7 +218,6 @@ def test_property_8_rename_leaves_no_stale_references(stems):
 
 # --- Example tests from examples/hospital_fleets ----------------------------------
 
-needs_fleet = pytest.mark.skipif(not FLEET.is_dir(), reason="examples/hospital_fleets is missing")
 
 
 def _hospital(name: str, read_text=None):

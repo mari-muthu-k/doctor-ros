@@ -12,7 +12,9 @@ from hypothesis import strategies as st
 
 from doctor_ros.rules.gazebo_rules import FUEL_MODEL_BASE, convert_gazebo, vendored_world_models
 
-FLEET = Path(__file__).resolve().parents[1] / "examples" / "hospital_fleets" / "src" / "hospital_fleets"
+from example_fleet import HOSPITAL_FLEET, needs_hospital_fleet
+
+FLEET = HOSPITAL_FLEET / "src" / "hospital_fleets"
 URI_RE = re.compile(r"<uri>\s*([^<]*?)\s*</uri>")
 NAME = st.from_regex(r"[a-z][a-z0-9_]{2,10}", fullmatch=True)
 COLORS = st.sampled_from(["Blue", "Orange", "Red", "Green", "Grey", "White", "Black", "Yellow", "SkyBlue"])
@@ -112,6 +114,7 @@ def _read(rel: str) -> str:
     return (FLEET / rel).read_text(encoding="utf-8")
 
 
+@needs_hospital_fleet
 def test_medical_bot_xacro_converts_and_stays_xml():
     source = _read("urdf/medical_bot.urdf.xacro")
     result = convert_gazebo("hospital_fleets/urdf/medical_bot.urdf.xacro", source, None)
@@ -126,6 +129,7 @@ def test_medical_bot_xacro_converts_and_stays_xml():
     assert len(yaml.safe_load(text)) == 5
 
 
+@needs_hospital_fleet
 def test_map_probe_sdf_converts():
     source = _read("urdf/map_probe.sdf")
     result = convert_gazebo("hospital_fleets/urdf/map_probe.sdf", source, None)
@@ -135,6 +139,7 @@ def test_map_probe_sdf_converts():
     ET.fromstring(result.content)
 
 
+@needs_hospital_fleet
 def test_hospital_world_uris():
     source = _read("worlds/hospital_fleets.world")
     result = convert_gazebo("hospital_fleets/worlds/hospital_fleets.world", source, None)
@@ -147,6 +152,7 @@ def test_hospital_world_uris():
     ET.fromstring(result.content)
 
 
+@needs_hospital_fleet
 def test_second_pass_is_unchanged():
     for rel in ("urdf/medical_bot.urdf.xacro", "urdf/map_probe.sdf", "worlds/hospital_fleets.world"):
         path = f"hospital_fleets/{rel}"
