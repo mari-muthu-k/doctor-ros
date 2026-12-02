@@ -146,15 +146,30 @@ uv run python dev/generate_jazzy_snapshot.py
 
 What uses it:
 
-- **analyze** adds a "jazzy dependencies" table to `migration/analysis.md` and `migration/analysis.json`. Each dependency is `workspace`, `renamed`, `on jazzy`, `system key` or `not on jazzy`, with the Snapshot Date and a count per class.
+- **analyze** adds a "jazzy dependencies" table to `migration/analysis.md` and `migration/analysis.json`. Each dependency is `workspace`, `renamed`, `on jazzy`, `system key`, `vendored` or `not on jazzy`, with the Snapshot Date and a count per class.
 - **migrate** renames dependencies in `package.xml` and `CMakeLists.txt` with a rename table (for example `move_base` to `nav2_bringup`). Renames that need configuration work get a TODO marker with a link to the documentation.
 - **build** lists all missing rosdep keys at once, instead of stopping at the first one.
 
 `analyze`, `migrate` and `build` stay deterministic and offline: they never call Context7, and they read the snapshot, not the network.
 
+## Conversion
+
+`analyze` and `migrate` report `success` only when nothing is left to resolve, and `incomplete` otherwise. `analyze` counts unresolved names and lists each one. `migrate` counts open TODO markers. TODO markers are rescanned at the start of each stage, so a resolved marker is not reported open. Topics built with `%`, `.format` or f-strings over loop variables and parameters are reported as templates such as `/{cart}/amcl_pose` and are not counted as unresolved.
+
+`migrate` converts:
+
+- **Python:** `rospy` to `rclpy` for time and duration, sleep (on the node clock), `Rate`, shutdown calls, `wait_for_message`, service clients, `ROSInterruptException` and `ServiceException`, and `anonymous` `init_node`. The default `queue_size` becomes depth 10, with a note. Blocking nodes spin in a `MultiThreadedExecutor` on a background thread. The `move_base` `SimpleActionClient` becomes a `NavigateToPose` `ActionClient`. `gazebo_msgs` model states map to `ros_gz` equivalents, otherwise a TODO names both. Unsupported constructs stay in place with a TODO.
+- **Launch:** each `.launch` becomes a `.launch.xml` in the same package, and references to the old name are rewritten. This covers includes, `rosparam`, `use_sim_time` (`set_parameter`), `robot_state_publisher`, the `gazebo_ros` world to a `ros_gz_sim` `gz_sim` include, `spawn_model` to `ros_gz_sim create`, and `map_server`, `amcl` and `move_base` to Nav2 with a generated Nav2 params file. `move_base` keys with no Nav2 mapping are reported and omitted. A file that fails to convert stays unchanged with a TODO.
+- **Gazebo Harmonic:** URDF, xacro and world files lose Gazebo Classic plugins, and one `ros_gz_bridge` YAML (`cmd_vel`, `odom`, `tf`, `scan`, `clock`) is generated per robot. A file that cannot be parsed stays unchanged and is reported.
+- **Dockerfile and compose:** Jazzy base image, `ros-noetic-*` to `ros-jazzy-*`, `catkin` to `colcon`. Compose files lose `roscore` and `ROS_MASTER_URI`, and `roslaunch` becomes `ros2 launch`.
+
+### Vendored dependencies
+
+Some packages have no Jazzy release and are carried by Doctor ROS from a source table in `src/doctor_ros/data/vendored_sources.py`. The first entry is `aws_robomaker_hospital_world`, pinned to a commit with an overlay that removes the Gazebo Classic and pip requirements, fetches the Fuel models and sets `GZ_SIM_RESOURCE_PATH`. `migrate` writes `fleet.repos` from the table when the fleet depends on a vendored package, and `analyze` and `migrate` show those packages as `vendored`, not `not on jazzy`.
+
 ## Build
 
-`build` runs `rosdep install` and `colcon build` in one Jazzy container. Because the container only compiles, `rosdep install` installs build-time dependencies only (`build`, `buildtool`, `build_export`, `buildtool_export` and `test`). Runtime `exec_depend` packages are not installed, and the resolve step still reports missing runtime keys.
+`build` runs `rosdep install` and `colcon build` in one Jazzy container. Before colcon it clones each vendored package at its pinned commit and applies the overlay; a failure stops the build and names the package and the step. After colcon succeeds, `build` checks the fleet in the same container: `py_compile` on its Python files, a scan for leftover `rospy`, `actionlib` and `tf` (not `tf2`) in Python, `package.xml`, `CMakeLists.txt` and launch files, a parse of every launch file, and `rosdep` for build and exec keys with vendored packages counted as workspace packages. All failures are listed with path and line. `build` reports `success` only when colcon exits 0 and all four checks pass, so success means the fleet is converted. Because the container only compiles, `rosdep install` installs build-time dependencies only (`build`, `buildtool`, `build_export`, `buildtool_export` and `test`). Runtime `exec_depend` packages are not installed, and the resolve step still reports missing runtime keys.
 
 Each step has a 1800-second limit. To change it, set `DOCTOR_ROS_BUILD_TIMEOUT` (seconds) in the environment of the MCP server or CLI, for example `DOCTOR_ROS_BUILD_TIMEOUT=3600`. A value that is not a positive number is ignored. A timeout is reported as a `process_timeout` diagnostic that names the step and the limit.
 
