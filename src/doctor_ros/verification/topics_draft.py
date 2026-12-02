@@ -145,6 +145,14 @@ def _renames(changes: Mapping[str, Any] | None) -> dict[str, str]:
     return renames
 
 
+def _ros2_launch(launch: str, renames: Mapping[str, str]) -> str:
+    """The ROS 2 path of a ROS 1 launch file: the recorded rename, else ``x.launch`` -> ``x.launch.xml``."""
+
+    if launch in renames:
+        return renames[launch]
+    return launch + ".xml" if launch.endswith(".launch") else launch
+
+
 def _compose_service(robot: RobotInterface, launches: Sequence[ComposeLaunch]) -> ComposeLaunch | None:
     """The compose service that starts this robot: named like it, or passing its name as a launch argument."""
 
@@ -167,6 +175,9 @@ def _service_launch(
         return None
     migrated = {PurePosixPath(new).name: PurePosixPath(old).name for old, new in renames.items()}
     name = migrated.get(PurePosixPath(service.launch_file).name, PurePosixPath(service.launch_file).name)
+    if name.endswith(".launch.xml"):
+        # No recorded rename: the ROS 1 file has the same name without ".xml".
+        name = name[: -len(".xml")]
     paths = sorted(
         str(item.get("path")) for item in analysis.get("inventory", ())
         if isinstance(item, Mapping) and item.get("category") == "launch" and item.get("path")
@@ -265,7 +276,7 @@ def draft(
     return TopicsSpec(
         robot_id=robot.robot_id,
         launch_ros1=launch,
-        launch_ros2=renames.get(launch, launch) if launch else None,
+        launch_ros2=_ros2_launch(launch, renames) if launch else None,
         launch_args_ros1=arguments,
         launch_args_ros2=arguments,
         odometry_topic=odometry,

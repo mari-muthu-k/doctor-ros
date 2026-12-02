@@ -329,6 +329,92 @@ class _Builder:
         if behavior:
             out["behavior_server"] = {"ros__parameters": behavior}
 
+    def smoother_and_friends(self, out: dict[str, Any], costmaps: dict[str, dict[str, Any]]) -> None:
+        """Parameters of the nodes Jazzy ``navigation_launch.py`` starts besides the move_base ones.
+
+        collision_monitor and docking_server fail to configure without them, which aborts
+        the navigation lifecycle manager.
+        """
+        local = costmaps.get("local_costmap", {})
+        glob = costmaps.get("global_costmap", {})
+        base = local.get("robot_base_frame") or glob.get("robot_base_frame")
+        odom = local.get("global_frame") or glob.get("global_frame")
+
+        dwa = self.config.get("DWAPlannerROS")
+        dwa = dwa if isinstance(dwa, dict) else {}
+
+        def number(key: str, default: float = 0.0) -> float:
+            value = dwa.get(key)
+            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+        if any(key in dwa for key in ("max_vel_x", "max_vel_theta", "acc_lim_x", "acc_lim_theta")):
+            vx, vy, vth = number("max_vel_x"), number("max_vel_y"), number("max_vel_theta")
+            ax, ay, ath = number("acc_lim_x"), number("acc_lim_y"), number("acc_lim_theta")
+            smoother: dict[str, Any] = {
+                "smoothing_frequency": 20.0,
+                "scale_velocities": False,
+                "feedback": "OPEN_LOOP",
+                "max_velocity": [vx, vy, vth],
+                # Negative x and theta minimums keep the backup recovery working.
+                "min_velocity": [-vx if vx else 0.0, number("min_vel_y", -vy if vy else 0.0), -vth if vth else 0.0],
+                "max_accel": [ax, ay, ath],
+                "max_decel": [-ax if ax else 0.0, -ay if ay else 0.0, -ath if ath else 0.0],
+                "odom_topic": "odom",
+            }
+            out["velocity_smoother"] = {"ros__parameters": smoother}
+
+        monitor: dict[str, Any] = {}
+        if base:
+            monitor["base_frame_id"] = base
+        if odom:
+            monitor["odom_frame_id"] = odom
+        monitor.update({
+            "cmd_vel_in_topic": "cmd_vel_smoothed",
+            "cmd_vel_out_topic": "cmd_vel",
+            "transform_tolerance": 0.5,
+            "source_timeout": 5.0,
+            "base_shift_correction": True,
+            "stop_pub_timeout": 2.0,
+            "polygons": ["FootprintApproach"],
+            # Disabled: commands pass through unchanged, like move_base.
+            "FootprintApproach": {
+                "type": "polygon",
+                "action_type": "approach",
+                "footprint_topic": "local_costmap/published_footprint",
+                "time_before_collision": 1.2,
+                "simulation_time_step": 0.1,
+                "min_points": 6,
+                "visualize": False,
+                "enabled": False,
+            },
+        })
+        topic = self._observation_topic(local) or self._observation_topic(glob)
+        if topic:
+            monitor["observation_sources"] = ["scan"]
+            monitor["scan"] = {"type": "scan", "topic": topic}
+        out["collision_monitor"] = {"ros__parameters": monitor}
+
+        docking: dict[str, Any] = {}
+        if base:
+            docking["base_frame"] = base
+        if odom:
+            docking["fixed_frame"] = odom
+        docking["dock_plugins"] = ["simple_charging_dock"]
+        docking["simple_charging_dock"] = {"plugin": "opennav_docking::SimpleChargingDock"}
+        out["docking_server"] = {"ros__parameters": docking}
+
+    @staticmethod
+    def _observation_topic(costmap: dict[str, Any]) -> str | None:
+        for layer in costmap.values():
+            if not isinstance(layer, dict) or "ObstacleLayer" not in str(layer.get("plugin", "")) and "VoxelLayer" not in str(layer.get("plugin", "")):
+                continue
+            sources = layer.get("observation_sources")
+            for name in sources.split() if isinstance(sources, str) else ():
+                source = layer.get(name)
+                if isinstance(source, dict) and isinstance(source.get("topic"), str):
+                    return source["topic"]
+        return None
+
     def build(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
         known_layers: set[str] = set()
@@ -349,6 +435,8 @@ class _Builder:
         self.controller(out)
         self.planner(out)
         self.frames(out, costmaps)
+        if costmaps:
+            self.smoother_and_friends(out, costmaps)
         out.update(costmap_nodes)
         handled = {
             "controller_frequency", "oscillation_timeout", "oscillation_distance", "planner_frequency",

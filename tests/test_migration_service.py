@@ -191,3 +191,22 @@ def test_open_todo_markers_make_migration_incomplete_until_resolved(tmp_path):
     third = _migrate(tmp_path)
     assert third.outcome == "success"
     assert third.data["todo_count"] == 0
+
+
+def test_rerun_keeps_launch_renames_of_the_first_run(tmp_path):
+    import json
+
+    launch = tmp_path / "robot" / "launch"
+    launch.mkdir(parents=True)
+    (launch / "robot.launch").write_text('<launch><node pkg="robot" type="node"/></launch>\n', encoding="utf-8")
+    (launch / "gone.launch").write_text('<launch><node pkg="robot" type="node"/></launch>\n', encoding="utf-8")
+    context = StageContext(tmp_path, "main", "ros2-jazzy", "baseline")
+    service = MigrationService(RecordingGit(tmp_path), FileSystemAdapter(tmp_path))
+
+    service.migrate(MigrationRequest(context, robot_id="robot_1"))
+    (launch / "gone.launch.xml").unlink()  # its output no longer exists, so its rename is dropped
+    service.migrate(MigrationRequest(context, robot_id="robot_1"))
+
+    changes = json.loads((tmp_path / "migration" / "changes.json").read_text(encoding="utf-8"))["changes"]
+    renames = {item["source_path"]: item["output_path"] for item in changes if item["source_path"] != item["output_path"]}
+    assert renames == {"robot/launch/robot.launch": "robot/launch/robot.launch.xml"}

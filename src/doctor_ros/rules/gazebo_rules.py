@@ -130,18 +130,24 @@ def bridge_entries(robot: str, *, cmd_vel: str = "cmd_vel", odom: str = "odom", 
     def gz(topic: str) -> str:
         return topic.strip("/") if relative else f"/model/{robot}/{topic.strip('/')}"
 
-    return [
+    entries = [
         {"ros_topic_name": cmd_vel, "gz_topic_name": gz(cmd_vel), "ros_type_name": "geometry_msgs/msg/Twist",
          "gz_type_name": "gz.msgs.Twist", "direction": "ROS_TO_GZ"},
         {"ros_topic_name": odom, "gz_topic_name": gz(odom), "ros_type_name": "nav_msgs/msg/Odometry",
          "gz_type_name": "gz.msgs.Odometry", "direction": "GZ_TO_ROS"},
-        {"ros_topic_name": "/tf", "gz_topic_name": gz("tf"), "ros_type_name": "tf2_msgs/msg/TFMessage",
+        {"ros_topic_name": "tf" if relative else "/tf", "gz_topic_name": gz("tf"), "ros_type_name": "tf2_msgs/msg/TFMessage",
          "gz_type_name": "gz.msgs.Pose_V", "direction": "GZ_TO_ROS"},
         {"ros_topic_name": scan, "gz_topic_name": gz(scan), "ros_type_name": "sensor_msgs/msg/LaserScan",
          "gz_type_name": "gz.msgs.LaserScan", "direction": "GZ_TO_ROS"},
-        {"ros_topic_name": "/clock", "gz_topic_name": "/clock", "ros_type_name": "rosgraph_msgs/msg/Clock",
-         "gz_type_name": "gz.msgs.Clock", "direction": "GZ_TO_ROS"},
     ]
+    if not relative:
+        # Relative (multi-robot) bridges leave /clock to one separate bridge: several
+        # publishers can make sim time jump backwards, which clears the TF buffers.
+        entries.append(
+            {"ros_topic_name": "/clock", "gz_topic_name": "/clock", "ros_type_name": "rosgraph_msgs/msg/Clock",
+             "gz_type_name": "gz.msgs.Clock", "direction": "GZ_TO_ROS"},
+        )
+    return entries
 
 
 def bridge_yaml_text(robot: str, entries: list[dict[str, str]]) -> str:
@@ -350,12 +356,36 @@ class _Converter:
                 add("wheel_radius", radius)
         add("odom_publish_frequency", config.get("updateRate"))
         lines.append(f"<topic>{self.topic_prefix}/{cmd.strip('/')}</topic>")
-        lines.append(f"<odom_topic>{self.topic_prefix}/{odom.strip('/')}</odom_topic>")
-        lines.append(f"<tf_topic>{self.topic_prefix}/tf</tf_topic>")
+        world_odometry = config.get("odometrySource", "").strip().lower() == "world"
+        robot_odom = f"{self.topic_prefix}/{odom.strip('/')}"
+        robot_tf = f"{self.topic_prefix}/tf"
+        if world_odometry:
+            # DiffDrive odometry starts at zero at the spawn pose; the ROS 1 plugin reported
+            # world-frame odometry. Keep DiffDrive's own odometry on unused topics.
+            lines.append(f"<odom_topic>{self.topic_prefix}/wheel_odom</odom_topic>")
+            lines.append(f"<tf_topic>{self.topic_prefix}/wheel_tf</tf_topic>")
+        else:
+            lines.append(f"<odom_topic>{robot_odom}</odom_topic>")
+            lines.append(f"<tf_topic>{robot_tf}</tf_topic>")
         add("frame_id", config.get("odometryFrame"))
         add("child_frame_id", config.get("robotBaseFrame"))
         inner = "".join(f"\n{indent}  {line}" for line in lines)
         xml = f'<plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">{inner}\n{indent}</plugin>'
+        if world_odometry:
+            publisher = [
+                "<dimensions>2</dimensions>",
+                *(f"<{tag}>{value}</{tag}>" for tag, value in (
+                    ("odom_frame", config.get("odometryFrame")),
+                    ("robot_base_frame", config.get("robotBaseFrame")),
+                ) if value),
+                f"<odom_topic>{robot_odom}</odom_topic>",
+                f"<tf_topic>{robot_tf}</tf_topic>",
+            ]
+            inner = "".join(f"\n{indent}  {line}" for line in publisher)
+            xml += (
+                f'\n{indent}<plugin filename="gz-sim-odometry-publisher-system" '
+                f'name="gz::sim::systems::OdometryPublisher">{inner}\n{indent}</plugin>'
+            )
         if config.get("publishWheelJointState", "").lower() == "true":
             xml += (
                 f'\n{indent}<plugin filename="gz-sim-joint-state-publisher-system" '

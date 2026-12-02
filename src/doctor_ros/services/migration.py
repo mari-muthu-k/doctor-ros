@@ -274,7 +274,19 @@ class MigrationService:
             provided_models=self._provided_models(paths),
             bridge_files=self._bridge_files(paths, roots, package_of),
             vendored_packages=frozenset(item.name for item in self._vendored_dependencies(paths)),
+            namespaced_nav2=self._namespaced_nav2(launch_files),
         )
+
+    def _namespaced_nav2(self, launch_files: Iterable[str]) -> bool:
+        """Whether a ROS 1 launch file starts move_base under a ``ns`` (group or node)."""
+        for path in launch_files:
+            try:
+                text = self.filesystem.read_text(path)
+            except Exception:
+                continue
+            if re.search(r'type\s*=\s*"move_base"', text) and re.search(r'\bns\s*=\s*"[^"]+"', text):
+                return True
+        return False
 
     def _provided_models(self, paths: tuple[str, ...]) -> frozenset[str]:
         """Models that Fleet packages (``models/<name>/``) and Vendored_Packages provide."""
@@ -681,6 +693,7 @@ class MigrationService:
             ],
             "diagnostics": [item.to_dict() for item in diagnostics],
         }
+        self._keep_earlier_renames(payload)
         report_failure = self._write_reports(payload, None, context)
         if report_failure is not None:
             diagnostics.append(report_failure)
@@ -715,6 +728,32 @@ class MigrationService:
             changes=tuple(changes),
             todos=tuple(todos),
         )
+
+    def _keep_earlier_renames(self, payload: dict[str, Any]) -> None:
+        """Carry rename entries of earlier runs whose output file still exists into this report."""
+        try:
+            if not self.filesystem.exists("migration/changes.json"):
+                return
+            earlier = json.loads(self.filesystem.read_text("migration/changes.json")).get("changes", [])
+            current = payload["changes"]
+            seen = {(item.get("source_path"), item.get("output_path")) for item in current}
+            kept = []
+            for item in earlier:
+                source, output = item.get("source_path"), item.get("output_path")
+                if (
+                    isinstance(source, str) and isinstance(output, str) and source != output
+                    and (source, output) not in seen and self.filesystem.exists(output)
+                ):
+                    kept.append(item)
+                    seen.add((source, output))
+            if kept:
+                current.extend(kept)
+                current.sort(key=lambda item: (
+                    str(item.get("source_path", "")), str(item.get("rule_id", "")),
+                    str(item.get("status", "")), str(item.get("reason") or ""),
+                ))
+        except Exception:
+            return  # an unreadable earlier report only loses history
 
     def _write_reports(
         self,

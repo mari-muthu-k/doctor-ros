@@ -126,7 +126,9 @@ def test_medical_bot_xacro_converts_and_stays_xml():
     assert 'xmlns:xacro="http://www.ros.org/wiki/xacro"' in result.content
     (path, text), = result.extra_files
     assert path.endswith("config/medical_bot_bridge.yaml")
-    assert len(yaml.safe_load(text)) == 5
+    entries = yaml.safe_load(text)
+    assert len(entries) == 4
+    assert "/clock" not in {e["ros_topic_name"] for e in entries}
 
 
 @needs_hospital_fleet
@@ -169,3 +171,53 @@ def test_vendored_world_model_stays_model_uri():
     ctx = type("Ctx", (), {"provided_models": models})()
     result = convert_gazebo("pkg/worlds/w.world", _world([f"model://{name}"]), "pkg", ctx)
     assert f"<uri>model://{name}</uri>" in result.content
+
+
+# --- multi-robot output: relative tf, one /clock, world-frame odometry ---------------------------
+
+@settings(max_examples=50, deadline=None)
+@given(robot=NAME, cmd=NAME, odom=NAME, scan=NAME)
+def test_relative_bridge_uses_relative_tf_and_no_clock(robot, cmd, odom, scan):
+    from doctor_ros.rules.gazebo_rules import bridge_entries
+
+    relative = {e["ros_type_name"]: e for e in bridge_entries(robot, cmd_vel=cmd, odom=odom, scan=scan, relative=True)}
+    absolute = {e["ros_type_name"]: e for e in bridge_entries(robot, cmd_vel=cmd, odom=odom, scan=scan)}
+    assert relative["tf2_msgs/msg/TFMessage"]["ros_topic_name"] == "tf"
+    assert "rosgraph_msgs/msg/Clock" not in relative
+    assert absolute["tf2_msgs/msg/TFMessage"]["ros_topic_name"] == "/tf"
+    assert absolute["rosgraph_msgs/msg/Clock"]["ros_topic_name"] == "/clock"
+
+
+def _drive_xacro(source: str) -> str:
+    return (
+        '<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="r"><link name="base_link"/>'
+        f'<gazebo><plugin name="dd" filename="libgazebo_ros_diff_drive.so">{source}'
+        "<leftJoint>l</leftJoint><rightJoint>r</rightJoint><wheelSeparation>0.5</wheelSeparation>"
+        "<wheelDiameter>0.12</wheelDiameter><odometryFrame>odom</odometryFrame>"
+        "<robotBaseFrame>base_footprint</robotBaseFrame></plugin></gazebo></robot>\n"
+    )
+
+
+def _plugins(content: str) -> dict[str, dict[str, str]]:
+    root = ET.fromstring(content)
+    return {
+        plugin.get("filename"): {child.tag: (child.text or "") for child in plugin}
+        for plugin in root.iter("plugin")
+    }
+
+
+def test_world_odometry_source_adds_odometry_publisher():
+    result = convert_gazebo("pkg/urdf/r.urdf", _drive_xacro("<odometrySource>world</odometrySource>"), None)
+    plugins = _plugins(result.content)
+    drive, odometry = plugins["gz-sim-diff-drive-system"], plugins["gz-sim-odometry-publisher-system"]
+    assert drive["odom_topic"] == "$(arg gz_topic_prefix)/wheel_odom" and drive["tf_topic"] == "$(arg gz_topic_prefix)/wheel_tf"
+    assert odometry["dimensions"] == "2"
+    assert (odometry["odom_frame"], odometry["robot_base_frame"]) == ("odom", "base_footprint")
+    assert odometry["odom_topic"] == "$(arg gz_topic_prefix)/odom" and odometry["tf_topic"] == "$(arg gz_topic_prefix)/tf"
+
+
+def test_encoder_odometry_source_keeps_diff_drive_odometry():
+    result = convert_gazebo("pkg/urdf/r.urdf", _drive_xacro("<odometrySource>encoder</odometrySource>"), None)
+    plugins = _plugins(result.content)
+    assert "gz-sim-odometry-publisher-system" not in plugins
+    assert plugins["gz-sim-diff-drive-system"]["odom_topic"] == "$(arg gz_topic_prefix)/odom"

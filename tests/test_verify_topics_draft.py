@@ -212,3 +212,24 @@ def test_invalid_topics_yaml_is_rejected():
         TopicsSpec.from_dict({"robot_id": "r1", "topics": [{"ros1_name": "/a"}, {"ros1_name": "/a"}]})
     with pytest.raises(ValueError):
         Tolerances(numeric_abs=-1)
+
+
+_LAUNCH_NAMES = st.from_regex(r"[a-z][a-z0-9_]{0,8}", fullmatch=True)
+
+
+@settings(max_examples=50, deadline=None)
+@given(stem=_LAUNCH_NAMES, other=_LAUNCH_NAMES, ros2_name=st.booleans())
+def test_property_compose_launch_maps_back_without_a_recorded_rename(stem, other, ros2_name):
+    from doctor_ros.services.compose_robots import ComposeLaunch
+
+    # "aaa_" sorts first, so the alphabetical fallback would pick it.
+    first, wanted = f"aaa_{other}.launch", f"{stem}.launch"
+    inventory = [{"category": "launch", "path": f"pkg/{name}"} for name in (first, wanted)]
+    launch_file = wanted + ".xml" if ros2_name else wanted
+    service = ComposeLaunch(service="robot_1", package="pkg", launch_file=launch_file, arguments={})
+    robot = RobotInterface(robot_id="robot_1", namespace="/robot_1")
+
+    spec = draft(robot, changes={"changes": []}, analysis={"inventory": inventory}, compose_launches=[service])
+
+    assert spec.launch_ros1 == f"pkg/{wanted}"
+    assert spec.launch_ros2 == f"pkg/{wanted}.xml"
