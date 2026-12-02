@@ -1,0 +1,444 @@
+{
+  "pbtResults": {
+    "3.2 Write tests for the Python rules, then commit": {
+      "status": "passed",
+      "lastRunTimestamp": 1796155404348
+    }
+  },
+  "executionHistory": {
+    "1.1 Create branch `full-convert` from `main` and confirm a clean tree": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252161
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150263842
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150290863
+      }
+    ],
+    "2.1 Implement the shared outcome helper and analyzer template support": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252239
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150297233
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150990946
+      }
+    ],
+    "2.2 Write tests for the foundation, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252344
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150991027
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796151511762
+      }
+    ],
+    "3.1 Extend `rules/python_rules.py` with rospy to rclpy conversion": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252394
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796151515835
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796154630570
+      }
+    ],
+    "3.2 Write tests for the Python rules, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252470
+      },
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796154630627
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796155882479
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156083501
+      }
+    ],
+    "4.1 Add the Source_Table, overlay files and dependency class": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252525
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156084139
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156632124
+      }
+    ],
+    "4.2 Write tests for vendored sources, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252573
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156632742
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156865971
+      }
+    ],
+    "5.1 Extend `rules/launch_rules.py`, add `rules/nav2_params.py`, update `MigrationService`": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252614
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156866040
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796160025622
+      }
+    ],
+    "5.2 Write tests for the launch converter, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252662
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796160025510
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796161616113
+      }
+    ],
+    "6.1 Create `rules/gazebo_rules.py` and register it in the rule engine": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252740
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796161616161
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796163123104
+      }
+    ],
+    "6.2 Write tests for the Gazebo converter, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252784
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796163123185
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796163609391
+      }
+    ],
+    "7.1 Create `rules/docker_rules.py` and register it": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252826
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796163609322
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796164169262
+      }
+    ],
+    "7.2 Write tests for the Docker converter, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252874
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796164169330
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796164431507
+      }
+    ],
+    "8.1 Update `services/build.py` and add `data/verify_fleet.py`": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252923
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796164431599
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796165148887
+      }
+    ],
+    "8.2 Write tests for build verification, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150252994
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796165148951
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796165427360
+      }
+    ],
+    "8.3 Checkpoint - Ensure all tests pass, ask the user if questions arise.": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150253052
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796165441681
+      }
+    ],
+    "9.1 Run analyze, migrate and build on a fresh copy": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150253105
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796165441603
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796169897809
+      }
+    ],
+    "9.2 Add tests for gaps found, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150253155
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796169897875
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796171352028
+      }
+    ],
+    "10.1 Update README and `skills/*/SKILL.md` together, then commit": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150253205
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796171352702
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796171511117
+      }
+    ],
+    "11.1 Run the full test suite and fix failures": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150253250
+      },
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796171511010
+      },
+      {
+        "executionId": "0a2f3971-729c-4c63-855b-a006d7c28352",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796172322871
+      },
+      {
+        "executionId": "0a2f3971-729c-4c63-855b-a006d7c28352",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796173606822
+      }
+    ],
+    "12.1 Push `full-convert` and open a PR without merging": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150253297
+      },
+      {
+        "executionId": "0a2f3971-729c-4c63-855b-a006d7c28352",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796173606925
+      }
+    ],
+    "1. Create the working branch": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796150290925
+      }
+    ],
+    "2. Foundation: outcomes, TODO rescan, topic templates": [
+      {
+        "executionId": "5a0e4f2d-e37d-41a8-b1f5-577b489a2daa",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796151511830
+      }
+    ],
+    "3. Python rospy rules": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156083574
+      }
+    ],
+    "4. Vendored sources and overlays": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796156866079
+      }
+    ],
+    "5. Launch converter": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796161616215
+      }
+    ],
+    "6. Gazebo converter": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796163609458
+      }
+    ],
+    "7. Docker and compose converter": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796164431671
+      }
+    ],
+    "8. Build verification": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796165441746
+      }
+    ],
+    "9. End to end on hospital_fleets": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796171352122
+      }
+    ],
+    "10. Documentation": [
+      {
+        "executionId": "e2a8db5c-1933-41bb-9a8f-f1a7b2d75d61",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796171511192
+      }
+    ],
+    "11. Full test suite": [
+      {
+        "executionId": "0a2f3971-729c-4c63-855b-a006d7c28352",
+        "chatSessionId": "sess_a6cccbdd-8993-4df5-8548-a58d0242b0b4",
+        "timestamp": 1796173606971
+      }
+    ]
+  }
+}
