@@ -159,6 +159,8 @@ def build_header(
 
 
 ROBOT_VERDICTS = ("PASS", "PARTIAL", "FAIL", "UNRESOLVED")
+# Duplicate robot IDs keep the worst verdict, so the result does not depend on input order.
+_VERDICT_RANK = {"PASS": 0, "PARTIAL": 1, "UNRESOLVED": 2, "FAIL": 3, "unreadable": 4}
 
 
 def _robot_row_from(key: Any, item: Any, packages: tuple[str, ...] | None, redactions: Sequence[str]) -> RobotRow | None:
@@ -208,9 +210,16 @@ def build_robots(
             except Exception:
                 row = RobotRow(clean(key, redactions), "unreadable") if isinstance(key, str) and key else None
             if row is not None:
-                verified[row.robot_id] = row
+                held = verified.get(row.robot_id)
+                if held is None or _VERDICT_RANK.get(row.verdict, -1) > _VERDICT_RANK.get(held.verdict, -1):
+                    verified[row.robot_id] = row
     rows = []
-    known = {clean(robot_id, redactions): names for robot_id, names in robot_packages.items()}
+    known: dict[str, tuple[str, ...] | None] = {}
+    for robot_id, names in robot_packages.items():
+        key = clean(robot_id, redactions)
+        if key in known and (known[key] is not None or names is not None):
+            names = tuple(sorted(set(known[key] or ()) | set(names or ())))
+        known[key] = names
     for robot_id in sorted(set(known) | set(verified)):
         names = known.get(robot_id)
         if state == "not_run":

@@ -27,9 +27,9 @@ The CLI runs the mechanical steps and checks anywhere. The full migration needs 
 
 | Tool | CLI | What it does | Key arguments |
 | --- | --- | --- | --- |
-| `analyze` | `doctor-ros analyze` | Creates the migration branch on first use, inventories ROS 1 code, launch files, params, QoS and the fleet interface, and detects fleet configuration files. | `repository`, `branch` |
-| `migrate` | `doctor-ros migrate` | Applies rule-based ROS 1 to ROS 2 conversions with rule IDs and leaves TODO markers for the rest. | `repository` |
-| `build` | `doctor-ros build` | Builds with colcon in a Jazzy container and applies up to 3 automatic fixes. | `runtime`, `image` |
+| `analyze` | `doctor-ros analyze` | Creates the migration branch on first use, inventories ROS 1 code, launch files, params, QoS and the fleet interface, and detects fleet configuration files. Reports `incomplete` with each unresolved name while any remain. | `repository`, `branch` |
+| `migrate` | `doctor-ros migrate` | Applies rule-based ROS 1 to ROS 2 conversions with rule IDs (Python, launch, Gazebo, Dockerfile and compose) and leaves TODO markers for the rest. Reports `incomplete` while TODO markers are open. | `repository` |
+| `build` | `doctor-ros build` | Builds with colcon in a Jazzy container, applies up to 3 automatic fixes, then checks that the fleet is converted. | `runtime`, `image` |
 | `verify` | `doctor-ros verify` | Replays the ROS 1 baseline, compares graphs and QoS and runs a Gazebo scenario per robot. | `robots`, `record_baseline`, `repair_cycle` |
 | `fleet_config` | `doctor-ros fleet-config` | Turns `migration/fleet/fleet-profile.yaml` into Open-RMF configuration. | `config_paths` |
 | `deploy` | `doctor-ros deploy` | Writes on-site rollout files under `migration/deploy/`. | `target` (`site`; `aws` is not supported yet) |
@@ -40,13 +40,23 @@ The CLI runs the mechanical steps and checks anywhere. The full migration needs 
 
 Call `analyze`. If the branch `ros2-jazzy` exists and Doctor ROS did not create it, ask the user for another name and pass it as `branch`. Read `migration/analysis.md` and give a short summary: robot count, topology, unresolved items.
 
+The outcome is `success` only when nothing is unresolved. Otherwise it is `incomplete` and lists each unresolved name with the count. Topics built with `%`, `.format` or f-strings over loop variables and parameters are reported as templates such as `/{cart}/amcl_pose` and do not count as unresolved; any other expression does. TODO markers are rescanned at the start of each stage, so a marker you resolved is not reported open. Vendored dependencies (see below) are shown as `vendored`, not `not on jazzy`.
+
 ### 2. Migrate and resolve TODO markers
 
-Call `migrate`. Read `migration/changes.md`. Resolve each TODO marker in the migrated source on the migration branch, one at a time, and state each change in one line. Never edit files on the source branch.
+Call `migrate`. Read `migration/changes.md`. Resolve each TODO marker in the migrated source on the migration branch, one at a time, and state each change in one line. Never edit files on the source branch. `migrate` is `success` only at 0 open TODO markers, otherwise `incomplete`; call it again after resolving markers to confirm.
+
+What `migrate` converts:
+
+- **Python:** `rospy` to `rclpy`: time and duration, sleep (on the node clock), `Rate`, shutdown calls, `wait_for_message`, service clients, `ROSInterruptException` and `ServiceException`, and `anonymous` `init_node` (run-time suffix). The `queue_size` default of 10 is noted. Blocking nodes spin in a `MultiThreadedExecutor` on a background thread. The `move_base` `SimpleActionClient` becomes a `NavigateToPose` `ActionClient`. `gazebo_msgs` model states map to `ros_gz` equivalents, otherwise a TODO names both. Unsupported constructs stay in place with a TODO.
+- **Launch:** each `.launch` becomes a ROS 2 `.launch.xml` in the same package, and references to the old name are rewritten. Includes, `rosparam`, `use_sim_time` (`set_parameter`), `robot_state_publisher`, the `gazebo_ros` world to a `ros_gz_sim` `gz_sim` include, `spawn_model` to `ros_gz_sim create`, and `map_server`, `amcl` and `move_base` to Nav2 (`nav2_bringup` with a generated Nav2 params file) are converted. `move_base` keys with no Nav2 mapping are reported and left out. A file that fails to convert stays unchanged with a TODO.
+- **Gazebo Harmonic:** URDF, xacro and world files lose Gazebo Classic plugins, and one `ros_gz_bridge` YAML is generated per robot (`cmd_vel`, `odom`, `tf`, `scan`, `clock`).
+- **Docker:** Dockerfiles move to a Jazzy base image, `ros-noetic-*` to `ros-jazzy-*` and `catkin` to `colcon`. Compose files lose `roscore` and `ROS_MASTER_URI`, and `roslaunch` becomes `ros2 launch`.
+- **Vendored dependencies:** packages with no Jazzy release that Doctor ROS carries (currently `aws_robomaker_hospital_world`, pinned to a commit with an overlay) are written to `fleet.repos` and shown as `vendored`.
 
 ### 3. Build
 
-Call `build`. If it fails after its own 3 automatic fixes, read `migration/logs/build.json`, fix the reported error in the migrated source, and call `build` again.
+Call `build`. It clones the vendored packages from `fleet.repos` and applies their overlays, then runs `rosdep` and `colcon`. After colcon succeeds it checks the fleet: `py_compile` on its Python files, a scan for leftover `rospy`, `actionlib` and `tf` (not `tf2`), a parse of every launch file, and `rosdep` for build and exec keys with vendored packages counted as workspace packages. Build `success` means the fleet is converted, so any failure of these checks fails the build and is reported with path and line. If it fails after its own 3 automatic fixes, read `migration/logs/build.json`, fix the reported error in the migrated source, and call `build` again.
 
 ### 4. Verify, with bounded self-repair
 

@@ -96,6 +96,7 @@ _ROS2_DEPENDENCIES: dict[str, str | None] = {
     "roslaunch": "ros2launch",
     "actionlib_msgs": "action_msgs",
     "move_base_msgs": "nav2_msgs",
+    "navigation": "navigation2",
 }
 _DEPENDENCY_TAGS = frozenset({"build_depend", "build_export_depend", "exec_depend", "depend", "test_depend"})
 _PACKAGE_HEAD_TAGS = ("name", "version", "description", "maintainer", "license", "url", "author")

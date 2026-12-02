@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
@@ -14,10 +15,15 @@ from doctor_ros.domain.models import (
     StageContext,
     TodoMarker,
 )
+from doctor_ros.data.vendored_sources import VendoredPackage, repos_file_text, vendored_in
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
+from doctor_ros.rules.gazebo_rules import bridge_plan, vendored_world_models
+from doctor_ros.rules.launch_rules import LaunchContext
+from .jazzy_dependencies import _dependency_names
+from .outcome import outcome as stage_outcome, scan_todo_markers
 from .repository import manifest_package_name
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
@@ -26,10 +32,79 @@ _MIGRATION_ARTIFACTS = ("migration/changes.md", "migration/changes.json")
 _SOURCE_SUFFIXES = frozenset({".py", ".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp"})
 _INTERFACE_SUFFIXES = frozenset({".msg", ".srv", ".action"})
 _LAUNCH_SUFFIXES = frozenset({".launch", ".launch.xml"})
+# Gazebo, Docker and move_base configuration files. They are inputs of the Gazebo, Docker
+# and launch converters. A file of these types is only handed to the rule engine when a
+# registered rule converts it; the move_base .yaml files are read by the launch converter.
+_CONVERTER_SUFFIXES = frozenset({".urdf", ".xacro", ".sdf", ".world", ".yaml", ".yml"})
+_REWRITE_SKIP_PARTS = frozenset({".git", "migration", "__pycache__", "node_modules", ".hypothesis", ".venv"})
+_REWRITE_BINARY_SUFFIXES = frozenset({
+    ".pgm", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".tar", ".so", ".pyc", ".dae", ".stl", ".ico",
+})
+
+
+def _is_converter_input(path: Path) -> bool:
+    lower_name = path.name.lower()
+    return (
+        path.suffix.lower() in _CONVERTER_SUFFIXES
+        or lower_name == "dockerfile"
+        or lower_name.startswith("dockerfile.")
+        or lower_name.endswith(".dockerfile")
+        or (lower_name.startswith("docker-compose") and path.suffix.lower() in {".yaml", ".yml"})
+    )
 
 
 def _normal_path(path: Path | str) -> str:
     return str(path).replace("\\", "/")
+
+
+_DEPENDENCY_RENAME_RULE_IDS = frozenset({
+    "metadata.dependency_rename.package_xml",
+    "metadata.dependency_rename.cmake_find_package",
+})
+# ROS 2 packages that converted launch and Python files use but ROS 1 manifests never listed.
+# Every name is a rosdep key on Jazzy (see data/jazzy-snapshot.json).
+_RUNTIME_PACKAGES = frozenset({
+    "action_msgs", "ament_index_python", "geometry_msgs", "nav2_amcl", "nav2_bringup",
+    "nav2_lifecycle_manager", "nav2_map_server", "nav2_msgs", "nav_msgs", "rclpy",
+    "robot_state_publisher", "ros_gz_bridge", "ros_gz_sim", "sensor_msgs", "std_msgs",
+    "std_srvs", "tf2_ros", "xacro",
+})
+_SIM_SUFFIXES = (".urdf", ".xacro", ".sdf", ".world")
+_CPP_SUFFIXES = (".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp")
+
+
+def _ported_config_names(texts: dict[str, str]) -> set[str]:
+    """ROS 1 Config_Rename names whose config a converter ported in this run.
+
+    A name counts as ported when the ROS 2 replacement is present in the
+    migrated files and no ROS 1 use of it is left. Python gazebo_msgs uses
+    always get their own mapping or TODO, so only C++ uses keep that TODO.
+    Gazebo names also need converted Gazebo output (ros_gz_sim launch or gz-sim plugins).
+    """
+    launch = "\n".join(text for path, text in texts.items() if path.endswith((".launch", ".launch.xml", ".launch.py")))
+    yaml = "\n".join(text for path, text in texts.items() if path.endswith((".yaml", ".yml")))
+    sim = "\n".join(text for path, text in texts.items() if path.endswith(_SIM_SUFFIXES))
+    cpp = "\n".join(text for path, text in texts.items() if path.endswith(_CPP_SUFFIXES))
+    old_move_base = re.search(r'pkg="move_base"', launch) is not None
+    ported: set[str] = set()
+    if 'pkg="nav2_amcl"' in launch and 'pkg="amcl"' not in launch:
+        ported.add("amcl")
+    if "nav2_bringup" in launch and not old_move_base:
+        ported.add("move_base")
+    if "dwb_core::DWBLocalPlanner" in yaml and not old_move_base:
+        ported.update({"dwa_local_planner", "base_local_planner"})
+    if "nav2_navfn_planner::NavfnPlanner" in yaml and not old_move_base:
+        ported.update({"navfn", "global_planner"})
+    if "ros_gz_sim" in launch and 'pkg="gazebo_ros"' not in launch:
+        ported.add("gazebo_ros")
+    # Gazebo names count as ported only when converted Gazebo output exists in this run;
+    # a package that merely lists them keeps its TODO.
+    gz_converted = "ros_gz_sim" in launch or "gz-sim" in sim or "gz::sim" in sim
+    if gz_converted and "libgazebo_ros" not in sim and "libgazebo_ros" not in launch:
+        ported.add("gazebo_plugins")
+    if gz_converted and "gazebo_msgs" not in cpp:
+        ported.add("gazebo_msgs")
+    return ported
 
 
 class MigrationService:
@@ -101,6 +176,7 @@ class MigrationService:
             or suffix in _LAUNCH_SUFFIXES
             or lower_name.endswith(".launch.xml")
             or lower_name in {"package.xml", "cmakelists.txt", "setup.py"}
+            or _is_converter_input(path)
         )
 
     def _input_paths(self) -> tuple[str, ...]:
@@ -109,6 +185,172 @@ class MigrationService:
             for path in self.filesystem.walk(".")
             if self._is_input(path)
         ))
+
+    def _add_runtime_dependencies(self, paths: Iterable[str]) -> list[str]:
+        """Add ``exec_depend`` for ROS 2 packages the converted files reference at run time.
+
+        Launch files name packages in ``pkg=`` and ``find-pkg-share``, Python files import
+        them. Returns the package.xml paths that changed.
+        """
+        texts = self._final_texts(paths)
+        manifests = {
+            PurePosixPath(path).parent.as_posix(): path
+            for path in texts
+            if PurePosixPath(path).name.lower() == "package.xml" and "<build_type>ament_" in texts[path]
+        }
+        references: dict[str, set[str]] = {path: set() for path in manifests.values()}
+        for path, text in texts.items():
+            if not path.endswith((".launch.xml", ".launch.py", ".py", ".xacro", ".urdf")):
+                continue
+            owner = max(
+                (root for root in manifests if root == "." or path.startswith(f"{root}/")),
+                key=lambda root: len(PurePosixPath(root).parts) if root != "." else 0,
+                default=None,
+            )
+            if owner is None:
+                continue
+            found = references[manifests[owner]]
+            if path.endswith(".py") and not path.endswith(".launch.py"):
+                found.update(re.findall(r"(?m)^\s*(?:from|import)\s+([A-Za-z_]\w*)", text))
+            else:
+                found.update(re.findall(r'\bpkg="([A-Za-z_]\w*)"', text))
+                found.update(re.findall(r"\$\(find-pkg-(?:share|prefix)\s+([A-Za-z_]\w*)\)", text))
+        changed: list[str] = []
+        for manifest, used in references.items():
+            text = texts[manifest]
+            name = manifest_package_name(text, PurePosixPath(manifest).parent.name)
+            declared = set(re.findall(r"<(?:build_depend|build_export_depend|exec_depend|depend|test_depend|buildtool_depend)>\s*([^<\s]+)\s*<", text))
+            missing = sorted((used & _RUNTIME_PACKAGES) - declared - {name})
+            if not missing or "</package>" not in text:
+                continue
+            lines = "".join(f"  <exec_depend>{item}</exec_depend>\n" for item in missing)
+            anchor = text.find("<export>")
+            anchor = text.rfind("\n", 0, anchor) + 1 if anchor >= 0 else text.rfind("</package>")
+            self.filesystem.write_text_atomic(manifest, text[:anchor] + lines + text[anchor:])
+            changed.append(manifest)
+        return changed
+
+    def _final_texts(self, paths: Iterable[str]) -> dict[str, str]:
+        texts: dict[str, str] = {}
+        for path in paths:
+            try:
+                if self.filesystem.exists(path):
+                    texts[path] = self.filesystem.read_text(path)
+            except Exception:
+                continue
+        return texts
+
+    def _engine_handles(self, path: str) -> bool:
+        handles = getattr(self.rule_engine, "handles", None)
+        return bool(handles(path)) if callable(handles) else False
+
+    def _launch_context(self, paths: Iterable[str]) -> LaunchContext:
+        """Fleet knowledge for the launch converter: package roots, launch files, sim time."""
+        paths = tuple(paths)
+        package_of = self._package_names(paths)
+        roots: dict[str, str] = {}
+        launch_files: list[str] = []
+        for path in paths:
+            posix = PurePosixPath(path)
+            if posix.name.lower() == "package.xml":
+                root = posix.parent.as_posix()
+                try:
+                    name = manifest_package_name(self.filesystem.read_text(path), posix.parent.name)
+                except Exception:
+                    name = posix.parent.name
+                roots[name] = "" if root == "." else root
+            elif path.endswith((".launch", ".launch.xml")):
+                launch_files.append(path)
+        use_sim_time = False
+        for path in launch_files:
+            try:
+                if re.search(r'name="/?use_sim_time"\s+value="true"', self.filesystem.read_text(path)):
+                    use_sim_time = True
+                    break
+            except Exception:
+                continue
+        return LaunchContext(
+            self.filesystem.read_text, roots, frozenset(launch_files), use_sim_time,
+            provided_models=self._provided_models(paths),
+            bridge_files=self._bridge_files(paths, roots, package_of),
+            vendored_packages=frozenset(item.name for item in self._vendored_dependencies(paths)),
+        )
+
+    def _provided_models(self, paths: tuple[str, ...]) -> frozenset[str]:
+        """Models that Fleet packages (``models/<name>/``) and Vendored_Packages provide."""
+        names: set[str] = set()
+        try:
+            for item in self.filesystem.walk("."):
+                parts = PurePosixPath(_normal_path(item)).parts
+                if any(part in _REWRITE_SKIP_PARTS for part in parts):
+                    continue
+                for index, part in enumerate(parts[:-2]):
+                    if part == "models":
+                        names.add(parts[index + 1])
+                        break
+        except Exception:
+            pass
+        for package in self._vendored_dependencies(paths):
+            names |= vendored_world_models(package.name)
+        return frozenset(names)
+
+    def _bridge_files(self, paths: tuple[str, ...], roots: dict[str, str], package_of: dict[str, str]) -> dict[str, str]:
+        """Description file name -> path of the ros_gz_bridge YAML the Gazebo converter generates for it."""
+        bridges: dict[str, str] = {}
+        for path in paths:
+            if not path.endswith((".urdf", ".xacro")):
+                continue
+            try:
+                source = self.filesystem.read_text(path)
+            except Exception:
+                continue
+            package = package_of.get(path)
+            root = roots.get(package) if package else None
+            plan = bridge_plan(path, source, None if root is None else (root or "."))
+            if plan is not None:
+                bridges[PurePosixPath(path).name] = plan.path
+        return bridges
+
+    def _rewrite_launch_references(self, renames: dict[str, str], skip: set[str]) -> list[str]:
+        """Replace every old launch file name with its new name in all Fleet text files."""
+        names = {PurePosixPath(old).name: PurePosixPath(new).name for old, new in renames.items()}
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_.\-])(" + "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True)) + r")"
+            r"(?![A-Za-z0-9_\-])(?!\.(?:xml|py|yaml|yml)\b)"
+        )
+        rewritten: list[str] = []
+        for item in self.filesystem.walk("."):
+            path = _normal_path(item)
+            parts = PurePosixPath(path).parts
+            if (
+                path in skip
+                or any(part in _REWRITE_SKIP_PARTS for part in parts)
+                or Path(path).suffix.lower() in _REWRITE_BINARY_SUFFIXES
+            ):
+                continue
+            try:
+                text = self.filesystem.read_text(path)
+            except Exception:
+                continue  # binary or unreadable
+            if "\x00" in text:
+                continue
+            updated = pattern.sub(lambda match: names[match.group(1)], text)
+            if updated != text:
+                self.filesystem.write_text_atomic(path, updated)
+                rewritten.append(path)
+        return rewritten
+
+    def _vendored_dependencies(self, paths: Iterable[str]) -> tuple[VendoredPackage, ...]:
+        """Source_Table packages that any Fleet package.xml depends on."""
+        names: set[str] = set()
+        for path in paths:
+            if PurePosixPath(path).name.lower() != "package.xml":
+                continue
+            try:
+                names |= _dependency_names(self.filesystem.read_text(path))
+            except Exception:
+                continue  # an unparsable manifest is reported by the rules, not here
+        return vendored_in(names)
 
     def _package_names(self, paths: Iterable[str]) -> dict[str, str]:
         """Map each supported input to its nearest package manifest name."""
@@ -232,6 +474,11 @@ class MigrationService:
                     payload,
                 )
 
+        # Rescan first, so a TODO the user already resolved is not reported open.
+        try:
+            marker_todos = scan_todo_markers(self.filesystem)
+        except Exception:
+            marker_todos = []
         changes: list[MigrationChange] = []
         todos: list[TodoMarker] = []
         applications: list[dict[str, Any]] = []
@@ -251,7 +498,13 @@ class MigrationService:
             ))
 
         package_names = self._package_names(paths)
+        if hasattr(self.rule_engine, "launch_context"):
+            self.rule_engine.launch_context = self._launch_context(paths)
+        renames: dict[str, str] = {}
+        unconverted_launch: set[str] = set()
         for relative in paths:
+            if _is_converter_input(Path(relative)) and not self._engine_handles(relative):
+                continue  # read by the launch converter or not covered by a rule yet; never reported as unsupported
             try:
                 source = self.filesystem.read_text(relative)
             except Exception as exc:
@@ -297,19 +550,37 @@ class MigrationService:
                 outcome = "incomplete" if outcome == "success" else outcome
                 continue
 
+            target = getattr(result, "rename_to", None)
+            if target and target != relative and self.filesystem.exists(target):
+                reason = f"{target} already exists, so {relative} was left unchanged"
+                marker = TodoMarker("launch.ros2_xml", relative, reason, effective_robot_id)
+                todos.append(marker)
+                changes.append(MigrationChange(marker.rule_id, relative, relative, "todo", reason, effective_robot_id))
+                unconverted_launch.add(relative)
+                outcome = "incomplete" if outcome == "success" else outcome
+                continue
             changes.extend(result.changes)
             todos.extend(result.todos)
             applications.extend(self._application_records(result, relative, effective_robot_id))
             applied_ids.update(result.applied_rule_ids)
             diagnostics.extend(getattr(result, "diagnostics", ()))
-            if result.changed and result.source != source:
+            if relative.endswith((".launch", ".launch.xml")) and not result.changed and result.todos:
+                unconverted_launch.add(relative)
+            if result.changed and (result.source != source or target):
                 try:
                     # Structured interface rules can report a destination
                     # package, but the source workspace path remains the
-                    # authoritative in-place migration path. They never cause
-                    # an extra generated file to be written here.
-                    self.filesystem.write_text_atomic(relative, result.source)
-                    source_paths.add(relative)
+                    # authoritative in-place migration path. Only a rule that
+                    # sets rename_to (the launch converter) moves a file.
+                    self.filesystem.write_text_atomic(target or relative, result.source)
+                    source_paths.add(target or relative)
+                    if target and target != relative:
+                        self.filesystem.remove(relative)
+                        source_paths.add(relative)
+                        renames[relative] = target
+                    for extra_path, extra_text in getattr(result, "extra_files", ()):
+                        self.filesystem.write_text_atomic(extra_path, extra_text)
+                        source_paths.add(extra_path)
                 except Exception as exc:
                     diagnostics.append(self._diagnostic(
                         "source_write_failed",
@@ -320,6 +591,70 @@ class MigrationService:
                     outcome = "failure"
             if result.todos and outcome == "success":
                 outcome = "incomplete"
+
+        if renames:
+            rewritten = self._rewrite_launch_references(renames, unconverted_launch)
+            for path in rewritten:
+                source_paths.add(path)
+                changes.append(MigrationChange(
+                    "launch.reference_rewrite", path, path, "changed", None, effective_robot_id,
+                ))
+
+        vendored = self._vendored_dependencies(paths)
+        if vendored:
+            try:
+                self.filesystem.write_text_atomic("fleet.repos", repos_file_text(vendored))
+                source_paths.add("fleet.repos")
+                changes.append(MigrationChange(
+                    "vendored.repos", "fleet.repos", "fleet.repos", "changed", None, effective_robot_id,
+                ))
+            except Exception as exc:
+                diagnostics.append(self._diagnostic(
+                    "repos_file_write_failed", "fleet.repos could not be written.",
+                    path="fleet.repos", cause=str(exc),
+                ))
+                outcome = "failure"
+
+        final_paths = (set(paths) - set(renames)) | source_paths
+        try:
+            for manifest in self._add_runtime_dependencies(final_paths):
+                source_paths.add(manifest)
+                changes.append(MigrationChange(
+                    "metadata.runtime_dependencies", manifest, manifest, "changed", None, effective_robot_id,
+                ))
+        except Exception as exc:
+            diagnostics.append(self._diagnostic(
+                "runtime_dependencies_failed", "runtime dependencies could not be added to package.xml.",
+                cause=str(exc),
+            ))
+
+        # A generic "port its config manually" dependency TODO is dropped once a
+        # dedicated converter in this run ported that config and no ROS 1 use is left.
+        ported = _ported_config_names(self._final_texts(final_paths))
+        dropped = [
+            item for item in todos
+            if item.rule_id in _DEPENDENCY_RENAME_RULE_IDS and item.ros1_name in ported
+        ]
+        if dropped:
+            todos = [item for item in todos if item not in dropped]
+            dropped_keys = {(item.rule_id, item.source_path, item.reason) for item in dropped}
+            changes = [
+                item for item in changes
+                if not (item.status == "todo" and (item.rule_id, item.source_path, item.reason) in dropped_keys)
+            ]
+            applications = [
+                item for item in applications
+                if not (item.get("status") == "todo" and (item.get("rule_id"), item.get("source_path"), item.get("reason")) in dropped_keys)
+            ]
+
+        # A file whose rules report TODOs again already counts them; other open markers are added.
+        reported_paths = {item.source_path for item in todos}
+        for marker in marker_todos:
+            if marker.source_path not in reported_paths:
+                todos.append(marker)
+                changes.append(MigrationChange(marker.rule_id, marker.source_path, marker.source_path, "todo", marker.reason, effective_robot_id))
+        if outcome != "failure":
+            outcome = stage_outcome(len(todos))
 
         changes.sort(key=lambda item: (item.source_path, item.rule_id, item.status, item.reason or ""))
         todos.sort(key=lambda item: (item.source_path, item.rule_id, item.reason))
@@ -337,8 +672,13 @@ class MigrationService:
             "migration_branch": context.migration_branch,
             "changes": [item.to_dict() for item in changes],
             "todos": [item.to_dict() for item in todos],
+            "todo_count": len(todos),
             "applications": applications,
             "applied_rule_ids": sorted(applied_ids),
+            "vendored": [
+                {"name": item.name, "class": "vendored", "git_url": item.git_url, "branch": item.branch, "commit": item.commit}
+                for item in vendored
+            ],
             "diagnostics": [item.to_dict() for item in diagnostics],
         }
         report_failure = self._write_reports(payload, None, context)
@@ -432,7 +772,13 @@ class MigrationService:
                 f"- `{change['source_path']}` -> `{change['output_path']}` "
                 f"(`{change['rule_id']}`, `{status}`){reason}"
             )
+        if payload.get("vendored"):
+            lines.extend(["", "## Vendored packages", ""])
+            for item in payload["vendored"]:
+                lines.append(f"- `{item['name']}` (vendored): {item['git_url']} at `{item['commit']}`, listed in `fleet.repos`")
         lines.extend(["", "## TODO Markers", ""])
+        if payload.get("todos"):
+            lines.extend([f"Open TODOs: {len(payload['todos'])}", ""])
         for todo in payload.get("todos", []):
             robot = f" [{todo['robot_id']}]" if todo.get("robot_id") else ""
             lines.append(f"- `{todo['source_path']}` (`{todo['rule_id']}`){robot}: {todo['reason']}")

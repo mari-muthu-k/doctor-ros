@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>aws_robomaker_hospital_world</name>
+  <version>1.0.0</version>
+  <description>
+    AWS RoboMaker hospital world. doctor-ros overlay of upstream commit 7161eb8448f5cba6a469da7a79ae5d660b0b7f58:
+    the Gazebo Classic dependencies (gazebo_ros, gazebo, gazebo_plugins) and the gazebo_ros export are removed.
+  </description>
+  <license>Apache 2.0</license>
+  <author email="ros-contributions@amazon.com">AWS RoboMaker</author>
+  <maintainer email="ros-contributions@amazon.com">AWS RoboMaker</maintainer>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>ros_gz_sim</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

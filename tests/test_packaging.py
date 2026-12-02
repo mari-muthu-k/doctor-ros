@@ -55,8 +55,13 @@ def test_project_metadata_has_authoritative_version_and_exact_entry_points():
             f"src/doctor_ros/data/{name}": f"doctor_ros/data/{name}"
             for name in (
                 "jazzy.Dockerfile", "noetic.Dockerfile", "jazzy-sim.Dockerfile", "ros1_probe.py", "ros2_probe.py",
-                "doctor-ros-mark.svg", "jazzy-snapshot.json",
+                "verify_fleet.py", "doctor-ros-mark.svg", "jazzy-snapshot.json",
             )
+        },
+        **{
+            f"src/doctor_ros/data/overlays/aws_robomaker_hospital_world/{name}":
+                f"doctor_ros/data/overlays/aws_robomaker_hospital_world/{name}"
+            for name in ("CMakeLists.txt", "package.xml", "fetch_fuel_models.py", "hooks/gz_resource_path.sh.in")
         },
         **{
             f"src/doctor_ros/web/{name}": f"doctor_ros/web/{name}"

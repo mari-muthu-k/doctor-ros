@@ -29,8 +29,10 @@ def test_fixture_python_rules_convert_supported_constructs_and_preserve_comments
     assert "QoSProfile(depth=10, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)" in output
     assert "QoSProfile(depth=5)" in output
     assert "self.create_subscription(PoseStamped, \"goal\", self.goal_callback, QoSProfile(depth=3))" in output
-    assert "ActionClient(self, NavigateToPose, 'navigate_to_pose')" in output
-    assert "self.move_base.send_goal_async(goal)" in output
+    # The move_base client keeps its actionlib methods on a NavigateToPose ActionClient.
+    assert "self.move_base = _DoctorRosMoveBaseClient(self)" in output
+    assert "ActionClient(node, NavigateToPose, action_name)" in output
+    assert "self.move_base.send_goal(goal)" in output
     assert "NavigateToPose.Goal()" in output
     # MoveBaseGoal.target_pose is NavigateToPose.Goal.pose.
     assert "goal.pose.header.frame_id = self.map_frame" in output
@@ -54,11 +56,11 @@ def test_fixture_constructs_without_a_safe_conversion_are_preserved_as_todos():
     # declare_parameter outside __init__ would raise on the second call.
     assert 'rospy.get_param("~mission_id", "deliver_lab_samples")' in result.output
     assert "read outside __init__" in reasons
-    # rclpy publishers reject plain strings.
-    assert 'self.debug_pub.publish("frame=" + status_pub_frame)' in result.output
-    assert "message instance" in reasons
+    # rclpy publishers need a message instance; rospy built it from the plain value.
+    assert 'self.debug_pub.publish(_doctor_ros_message(String, "frame=" + status_pub_frame))' in result.output
+    assert "self.status_pub.publish(status)" in result.output
     assert {todo.rule_id for todo in result.todos} == {
-        "python.rospy.parameter", "python.rospy.publisher", "python.rospy.service",
+        "python.rospy.parameter", "python.rospy.service",
     }
 
 

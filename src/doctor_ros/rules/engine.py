@@ -34,6 +34,10 @@ class RuleResult:
     applications: tuple = ()
     applied_rule_ids: tuple[str, ...] = ()
     diagnostics: tuple[Diagnostic, ...] = ()
+    # New workspace path of a converted file whose name changes (the source is removed).
+    rename_to: str | None = None
+    # Files generated next to the converted file, as (workspace-relative path, text).
+    extra_files: tuple[tuple[str, str], ...] = ()
 
     @property
     def output(self) -> str:
@@ -103,6 +107,10 @@ class StructuredRuleResult:
     extra_changes: tuple[MigrationChange, ...] = ()
     # TODO markers of a converted file (dependency renames, gazebo_plugins).
     extra_todos: tuple[TodoMarker, ...] = ()
+    # True when the converted content belongs at ``output_path`` and the source file is removed.
+    rename: bool = False
+    # Further files the rule generates, as (workspace-relative path, text).
+    extra_files: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if self.status not in {"changed", "unchanged", "todo"}:
@@ -139,6 +147,8 @@ class StructuredRuleResult:
             applied_rule_ids=(self.rule_id, *dict.fromkeys(
                 item.rule_id for item in (*self.extra_changes, *self.extra_todos) if item.rule_id != self.rule_id
             )),
+            rename_to=self.output_path if self.rename and self.status == "changed" else None,
+            extra_files=self.extra_files if self.status == "changed" else (),
         )
 
 
@@ -155,17 +165,35 @@ class MigrationRuleEngine:
     )
 
     def __init__(self, python_rules: PythonAstMigration | None = None, cpp_rules: CppRuleEngine | None = None):
-        from .launch_rules import LaunchXmlRule
+        from .launch_rules import LaunchXmlRule, _convert as _convert_launch
+        from .gazebo_rules import GazeboHarmonicRule, convert_gazebo
+        from .docker_rules import DockerJazzyRule, convert_docker
         from .metadata_rules import CMakeAmentRule, InterfaceRule, PackageFormatRule, PythonPackagingRule
 
         self.python_rules = python_rules or PythonAstMigration()
         self.cpp_rules = cpp_rules or CppRuleEngine()
+        # Fleet knowledge for the launch converter (rosparam files, package roots); set by MigrationService.
+        self.launch_context = None
+        launch_spec = replace(
+            LaunchXmlRule.spec,
+            transform=lambda path, source, package_name=None: _convert_launch(path, source, package_name, self.launch_context),
+        )
+        gazebo_spec = replace(
+            GazeboHarmonicRule.spec,
+            transform=lambda path, source, package_name=None: convert_gazebo(path, source, package_name, self.launch_context),
+        )
+        docker_spec = replace(
+            DockerJazzyRule.spec,
+            transform=lambda path, source, package_name=None: convert_docker(path, source, package_name, self.launch_context),
+        )
         self.structured_rules = (
             PackageFormatRule.spec,
             CMakeAmentRule.spec,
             PythonPackagingRule.spec,
             InterfaceRule.spec,
-            LaunchXmlRule.spec,
+            launch_spec,
+            gazebo_spec,
+            docker_spec,
         )
         self.rules = self.PYTHON_SPECS + self.CPP_SPECS
         self.all_rules = self.rules + self.structured_rules
@@ -188,14 +216,11 @@ class MigrationRuleEngine:
                 result = spec.transform(normalized, source, package_name)
                 if isinstance(result, StructuredRuleResult):
                     if result.robot_id != robot_id:
-                        result = StructuredRuleResult(
-                            result.rule_id, result.source_path, result.output_path,
-                            result.content, result.status, result.reason, robot_id,
-                            tuple(
-                                MigrationChange(c.rule_id, c.source_path, c.output_path, c.status, c.reason, robot_id)
-                                for c in result.extra_changes
-                            ),
-                            tuple(replace(t, robot_id=robot_id) for t in result.extra_todos),
+                        result = replace(
+                            result,
+                            robot_id=robot_id,
+                            extra_changes=tuple(replace(c, robot_id=robot_id) for c in result.extra_changes),
+                            extra_todos=tuple(replace(t, robot_id=robot_id) for t in result.extra_todos),
                         )
                     return result.to_rule_result()
                 return result
@@ -209,6 +234,14 @@ class MigrationRuleEngine:
             todos=(TodoMarker("migration.parser.unsupported", normalized, reason, robot_id),),
             applied_rule_ids=("migration.parser.unsupported",),
         )
+
+    def handles(self, source_path: str) -> bool:
+        """Whether a registered rule converts this path (otherwise ``migrate`` reports it unsupported)."""
+        path = Path(source_path)
+        if path.suffix.lower() in {".py", ".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp"}:
+            return True
+        normalized = PurePosixPath(str(source_path).replace("\\", "/")).as_posix()
+        return any(spec.matcher is not None and spec.matcher(normalized) for spec in self.structured_rules)
 
     def apply_dependency_fix(self, source: str, *, source_path: str, dependency: str) -> RuleResult:
         """Apply the allow-listed, source-preserving build dependency patch."""
