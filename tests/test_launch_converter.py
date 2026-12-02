@@ -393,16 +393,23 @@ def test_tf_remaps_from_package_context_when_nav2_is_in_another_file():
     assert _remaps(rsp) == {("/tf", "tf"), ("/tf_static", "tf_static")}
 
 
-def test_empty_world_adds_one_clock_bridge():
+def _clock_bridges(bridge_files):
     source = '<launch><include file="$(find gazebo_ros)/launch/empty_world.launch"/></launch>'
-    result = convert_launch_xml(source, source_path="pkg/sim.launch", package_name="pkg")
+    context = LaunchContext(bridge_files=bridge_files)
+    result = convert_launch_xml(source, source_path="pkg/sim.launch", package_name="pkg", context=context)
     root = ET.fromstring(result.content)
     assert root.find("include").get("file").endswith("gz_sim.launch.py")
-    bridges = [n for n in root.findall("node") if n.get("exec") == "parameter_bridge"]
-    assert [(b.get("pkg"), b.get("args")) for b in bridges] == [
+    return [(n.get("pkg"), n.get("args")) for n in root.findall("node") if n.get("exec") == "parameter_bridge"]
+
+
+def test_empty_world_adds_the_clock_bridge_when_robot_bridges_are_relative():
+    assert _clock_bridges({"bot.urdf.xacro": "pkg/config/bot_bridge.yaml"}) == [
         ("ros_gz_bridge", "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock")
     ]
 
+
+def test_empty_world_leaves_clock_to_non_relative_robot_bridges():
+    assert _clock_bridges({"bot.urdf": "pkg/config/bot_bridge.yaml"}) == []
 
 def _nav2_entries(**extra):
     base = {
@@ -436,6 +443,14 @@ def test_nav2_params_velocity_smoother_collision_monitor_and_docking_server():
     assert (docking["base_frame"], docking["fixed_frame"]) == ("r/base_footprint", "r/odom")
     assert docking["dock_plugins"] == ["simple_charging_dock"]
     assert docking["simple_charging_dock"]["plugin"] == "opennav_docking::SimpleChargingDock"
+
+
+def test_collision_monitor_falls_back_to_scan_without_an_obstacle_layer_topic():
+    entries = [(path, value, "p.yaml") for path, value, _ in _nav2_entries()
+               if path[1:2] != ("obstacle_layer",)]
+    monitor = build_nav2_params(entries).tree["collision_monitor"]["ros__parameters"]
+    assert monitor["observation_sources"] == ["scan"]
+    assert monitor["scan"] == {"type": "scan", "topic": "scan"}
 
 
 @settings(max_examples=50, deadline=None)
