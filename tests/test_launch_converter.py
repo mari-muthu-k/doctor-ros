@@ -344,3 +344,109 @@ def test_nav2_params_substitution_footprint_stays_a_quoted_string():
     redumped = yaml.dump(yaml.safe_load(built.text))
     loaded = yaml.safe_load(redumped.replace("$(var footprint)", "[[1,2],[3,4],[5,6]]"))
     assert loaded["local_costmap"]["local_costmap"]["ros__parameters"]["footprint"].replace(" ", "") == "[[1,2],[3,4],[5,6]]"
+
+
+# --- Jazzy multi-robot output: relative tf, one /clock, extra Nav2 nodes -------------------------
+
+_TF_LAUNCH = (
+    '<launch><group ns="{ns}">'
+    '<node pkg="robot_state_publisher" type="robot_state_publisher" name="rsp"/>'
+    '<node pkg="tf2_ros" type="static_transform_publisher" name="s" args="0 0 0 0 0 0 map odom"/>'
+    '<node pkg="amcl" type="amcl" name="amcl"/>'
+    '<node pkg="other" type="thing" name="thing"/>'
+    "{nav}</group>"
+    '<node pkg="robot_state_publisher" type="robot_state_publisher" name="global_rsp"/></launch>'
+)
+_MOVE_BASE = '<node pkg="move_base" type="move_base" name="move_base"/>'
+
+
+def _remaps(node):
+    return {(r.get("from"), r.get("to")) for r in node.findall("remap")}
+
+
+@settings(max_examples=30, deadline=None)
+@given(ns=IDENT)
+def test_tf_remaps_for_namespaced_nav2(ns):
+    result = convert_launch_xml(_TF_LAUNCH.format(ns=ns, nav=_MOVE_BASE), source_path="pkg/r.launch", package_name="pkg")
+    root = ET.fromstring(result.content)
+    group = root.find("group")
+    wanted = {("/tf", "tf"), ("/tf_static", "tf_static")}
+    for node in group.findall("node"):
+        if node.get("pkg") in {"robot_state_publisher", "nav2_amcl", "tf2_ros"}:
+            assert _remaps(node) == wanted
+        elif node.get("pkg") == "other":
+            assert _remaps(node) == set()
+    assert _remaps(root.find("node")) == set()  # outside the pushed namespace
+
+
+def test_no_tf_remaps_without_nav2():
+    result = convert_launch_xml(_TF_LAUNCH.format(ns="r1", nav=""), source_path="pkg/r.launch", package_name="pkg")
+    assert all(not node.findall("remap") for node in ET.fromstring(result.content).iter("node"))
+
+
+def test_tf_remaps_from_package_context_when_nav2_is_in_another_file():
+    context = LaunchContext(namespaced_nav2=True)
+    result = convert_launch_xml(
+        _TF_LAUNCH.format(ns="r1", nav=""), source_path="pkg/r.launch", package_name="pkg", context=context,
+    )
+    rsp = ET.fromstring(result.content).find("group").find("node")
+    assert _remaps(rsp) == {("/tf", "tf"), ("/tf_static", "tf_static")}
+
+
+def test_empty_world_adds_one_clock_bridge():
+    source = '<launch><include file="$(find gazebo_ros)/launch/empty_world.launch"/></launch>'
+    result = convert_launch_xml(source, source_path="pkg/sim.launch", package_name="pkg")
+    root = ET.fromstring(result.content)
+    assert root.find("include").get("file").endswith("gz_sim.launch.py")
+    bridges = [n for n in root.findall("node") if n.get("exec") == "parameter_bridge"]
+    assert [(b.get("pkg"), b.get("args")) for b in bridges] == [
+        ("ros_gz_bridge", "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock")
+    ]
+
+
+def _nav2_entries(**extra):
+    base = {
+        ("local_costmap", "robot_base_frame"): "r/base_footprint",
+        ("local_costmap", "global_frame"): "r/odom",
+        ("local_costmap", "plugins"): [{"name": "obstacle_layer", "type": "costmap_2d::ObstacleLayer"}],
+        ("local_costmap", "obstacle_layer", "observation_sources"): "laser",
+        ("local_costmap", "obstacle_layer", "laser", "topic"): "scan",
+        ("DWAPlannerROS", "max_vel_x"): 0.5, ("DWAPlannerROS", "max_vel_theta"): 1.5,
+        ("DWAPlannerROS", "acc_lim_x"): 2.0, ("DWAPlannerROS", "acc_lim_theta"): 3.0,
+    }
+    base.update(extra)
+    return [(path, value, "p.yaml") for path, value in base.items()]
+
+
+def test_nav2_params_velocity_smoother_collision_monitor_and_docking_server():
+    tree = build_nav2_params(_nav2_entries()).tree
+    smoother = tree["velocity_smoother"]["ros__parameters"]
+    assert smoother["max_velocity"] == [0.5, 0.0, 1.5]
+    assert smoother["min_velocity"] == [-0.5, 0.0, -1.5]
+    assert smoother["max_accel"] == [2.0, 0.0, 3.0] and smoother["max_decel"] == [-2.0, 0.0, -3.0]
+    assert smoother["odom_topic"] == "odom" and smoother["feedback"] == "OPEN_LOOP"
+    monitor = tree["collision_monitor"]["ros__parameters"]
+    assert (monitor["base_frame_id"], monitor["odom_frame_id"]) == ("r/base_footprint", "r/odom")
+    assert (monitor["cmd_vel_in_topic"], monitor["cmd_vel_out_topic"]) == ("cmd_vel_smoothed", "cmd_vel")
+    assert monitor["polygons"] == ["FootprintApproach"]
+    assert monitor["FootprintApproach"]["footprint_topic"] == "local_costmap/published_footprint"
+    assert monitor["FootprintApproach"]["enabled"] is False
+    assert monitor["observation_sources"] == ["scan"] and monitor["scan"]["topic"] == "scan"
+    docking = tree["docking_server"]["ros__parameters"]
+    assert (docking["base_frame"], docking["fixed_frame"]) == ("r/base_footprint", "r/odom")
+    assert docking["dock_plugins"] == ["simple_charging_dock"]
+    assert docking["simple_charging_dock"]["plugin"] == "opennav_docking::SimpleChargingDock"
+
+
+@settings(max_examples=50, deadline=None)
+@given(vx=st.floats(0.1, 2.0), vth=st.floats(0.1, 3.0), ax=st.floats(0.1, 5.0), ath=st.floats(0.1, 5.0))
+def test_property_velocity_smoother_min_is_negative_max(vx, vth, ax, ath):
+    tree = build_nav2_params([
+        (("DWAPlannerROS", "max_vel_x"), vx, "p"), (("DWAPlannerROS", "max_vel_theta"), vth, "p"),
+        (("DWAPlannerROS", "acc_lim_x"), ax, "p"), (("DWAPlannerROS", "acc_lim_theta"), ath, "p"),
+        (("local_costmap", "robot_base_frame"), "base", "p"),
+    ]).tree
+    smoother = tree["velocity_smoother"]["ros__parameters"]
+    assert smoother["min_velocity"][0] == -smoother["max_velocity"][0]
+    assert smoother["min_velocity"][2] == -smoother["max_velocity"][2]
+    assert smoother["max_decel"][0] == -smoother["max_accel"][0]
