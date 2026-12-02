@@ -5,7 +5,10 @@ import io
 import re
 import shutil
 import subprocess
-import tomllib
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
 import urllib.error
 import zipfile
 from dataclasses import replace
