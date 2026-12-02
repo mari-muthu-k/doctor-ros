@@ -1,3 +1,4 @@
+* text=auto eol=lf
 tests/fixtures/fleet/golden/** text eol=lf
 *.svg text eol=lf
 src/doctor_ros/data/overlays/** text eol=lf

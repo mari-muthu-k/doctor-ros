@@ -61,10 +61,10 @@ def test_draft_uses_the_compose_service_launch_arguments_and_renames():
     assert topics_draft.merge(spec.to_dict(), spec.to_dict()) == spec.to_dict()
 
 
-def test_draft_without_a_service_keeps_the_first_launch_and_maps_the_rename():
+def test_draft_without_a_service_keeps_the_first_launch_and_maps_it_to_the_xml_launch():
     spec = topics_draft.draft(RobotInterface("robot_1"), changes=CHANGES, analysis=ANALYSIS)
     assert spec.launch_ros1 == "cart_pkg/launch/build_map.launch"
-    assert spec.launch_ros2 == "cart_pkg/launch/build_map.launch"
+    assert spec.launch_ros2 == "cart_pkg/launch/build_map.launch.xml"
     assert not spec.launch_args_ros1
     renamed = topics_draft.draft(
         RobotInterface("robot_1"),

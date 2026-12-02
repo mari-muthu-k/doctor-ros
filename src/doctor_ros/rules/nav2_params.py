@@ -389,9 +389,10 @@ class _Builder:
             },
         })
         topic = self._observation_topic(local) or self._observation_topic(glob)
-        if topic:
-            monitor["observation_sources"] = ["scan"]
-            monitor["scan"] = {"type": "scan", "topic": topic}
+        # Without an obstacle layer topic, fall back to scan: collision_monitor does not configure
+        # without observation_sources.
+        monitor["observation_sources"] = ["scan"]
+        monitor["scan"] = {"type": "scan", "topic": topic or "scan"}
         out["collision_monitor"] = {"ros__parameters": monitor}
 
         docking: dict[str, Any] = {}

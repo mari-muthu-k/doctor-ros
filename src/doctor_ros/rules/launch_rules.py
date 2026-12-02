@@ -846,12 +846,15 @@ class _Converter:
         include = ET.Element("include", {"file": "$(find-pkg-share ros_gz_sim)/launch/gz_sim.launch.py"})
         include.append(ET.Element("arg", {"name": "gz_args", "value": gz_args}))
         produced.append(include)
-        # The one /clock publisher: the per-robot bridges leave /clock out, because several
-        # publishers can make sim time jump backwards.
-        clock = ET.Element("node", {"pkg": "ros_gz_bridge", "exec": "parameter_bridge", "name": "clock_bridge"})
-        clock.append(ET.Element("param", {"name": "use_sim_time", "value": "true"}))
-        clock.set("args", "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock")
-        produced.append(clock)
+        # One /clock publisher per fleet. Relative bridges (xacro descriptions) leave /clock out,
+        # because several publishers can make sim time jump backwards, so the world bridges it.
+        # A non-relative bridge already carries /clock, and a second publisher would duplicate it.
+        bridges = self.ctx.bridge_files if self.ctx is not None else {}
+        if bridges and all(name.endswith(".xacro") for name in bridges):
+            clock = ET.Element("node", {"pkg": "ros_gz_bridge", "exec": "parameter_bridge", "name": "clock_bridge"})
+            clock.append(ET.Element("param", {"name": "use_sim_time", "value": "true"}))
+            clock.set("args", "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock")
+            produced.append(clock)
         return produced
 
     def add_tf_remaps(self, element: ET.Element, in_namespace: bool = False) -> None:
