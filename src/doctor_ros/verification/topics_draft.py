@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from doctor_ros.domain.baseline import RosGraph, TopicMapping, TopicsSpec, Tolerances
 from doctor_ros.domain.models import InterfaceEndpoint, RobotInterface
+
+if TYPE_CHECKING:  # annotation only: the package stays free of service imports
+    from doctor_ros.services.compose_robots import ComposeLaunch
 
 # Nodes started by ROS itself, by bag tooling or by the Doctor ROS probes.
 INFRASTRUCTURE_NODE_PREFIXES = (
@@ -127,6 +131,51 @@ def _launch(analysis: Mapping[str, Any] | None) -> str | None:
     return (ros1 or paths or [None])[0]
 
 
+def _renames(changes: Mapping[str, Any] | None) -> dict[str, str]:
+    """Files that migrate moved, ``old path -> new path`` (a launch file becomes ``*.launch.xml``)."""
+
+    renames: dict[str, str] = {}
+    items = changes.get("changes", ()) if isinstance(changes, Mapping) else ()
+    for item in items if isinstance(items, (list, tuple)) else ():
+        if not isinstance(item, Mapping):
+            continue
+        old, new = item.get("source_path"), item.get("output_path")
+        if isinstance(old, str) and isinstance(new, str) and old != new:
+            renames[old.replace("\\", "/")] = new.replace("\\", "/")
+    return renames
+
+
+def _compose_service(robot: RobotInterface, launches: Sequence[ComposeLaunch]) -> ComposeLaunch | None:
+    """The compose service that starts this robot: named like it, or passing its name as a launch argument."""
+
+    ids = {value for value in (robot.robot_id, (robot.namespace or "").strip("/")) if value}
+    for launch in launches:
+        if launch.service in ids:
+            return launch
+    for launch in launches:
+        if any(value is not None and value.strip("/") in ids for value in launch.arguments.values()):
+            return launch
+    return None
+
+
+def _service_launch(
+    analysis: Mapping[str, Any] | None, service: ComposeLaunch, renames: Mapping[str, str],
+) -> str | None:
+    """Repository path of the ROS 1 launch file a compose service starts, or ``None``."""
+
+    if not isinstance(analysis, Mapping):
+        return None
+    migrated = {PurePosixPath(new).name: PurePosixPath(old).name for old, new in renames.items()}
+    name = migrated.get(PurePosixPath(service.launch_file).name, PurePosixPath(service.launch_file).name)
+    paths = sorted(
+        str(item.get("path")) for item in analysis.get("inventory", ())
+        if isinstance(item, Mapping) and item.get("category") == "launch" and item.get("path")
+        and PurePosixPath(str(item.get("path"))).name == name
+    )
+    preferred = [path for path in paths if f"/{service.package}/" in "/" + path]
+    return (preferred or paths or [None])[0]
+
+
 def _topic_mapping(name: str, endpoints: list[InterfaceEndpoint], graph: RosGraph | None) -> TopicMapping:
     # The recorded graph carries fully qualified types; source analysis may
     # only know the imported class name.
@@ -173,8 +222,13 @@ def draft(
     changes: Mapping[str, Any] | None = None,
     ros1_graph: RosGraph | None = None,
     analysis: Mapping[str, Any] | None = None,
+    compose_launches: Sequence[ComposeLaunch] = (),
 ) -> TopicsSpec:
-    """Draft a robot's topics.yaml from recorded analysis, migration and graph data."""
+    """Draft a robot's topics.yaml from recorded analysis, migration and graph data.
+
+    The robot's compose service gives the launch file and its arguments. Without one, the
+    alphabetically first launch file of the analysis is the fallback.
+    """
 
     rule_ids = _rule_ids(changes or {})
     grouped: dict[tuple[str, str], list[InterfaceEndpoint]] = {}
@@ -200,11 +254,20 @@ def draft(
          if m.kind == "topic" and (m.ros1_type.endswith("/Odometry") or m.ros1_name.endswith("/odom"))),
         None,
     )
-    launch = _launch(analysis)
+    renames = _renames(changes)
+    service = _compose_service(robot, compose_launches)
+    launch = _service_launch(analysis, service, renames) if service is not None else None
+    arguments: dict[str, str] = {}
+    if launch is not None and service is not None:
+        arguments = {key: value for key, value in service.arguments.items() if value is not None}
+    else:
+        launch = _launch(analysis)
     return TopicsSpec(
         robot_id=robot.robot_id,
         launch_ros1=launch,
-        launch_ros2=launch,
+        launch_ros2=renames.get(launch, launch) if launch else None,
+        launch_args_ros1=arguments,
+        launch_args_ros2=arguments,
         odometry_topic=odometry,
         node_map=node_map,
         topics=tuple(unique.values()),

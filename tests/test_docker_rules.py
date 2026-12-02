@@ -14,6 +14,7 @@ from doctor_ros.ports.filesystem import FileSystemAdapter
 from doctor_ros.rules import MigrationRuleEngine
 from doctor_ros.rules.docker_rules import (
     JAZZY_BASE_IMAGE,
+    JAZZY_DESKTOP_FULL_IMAGE,
     apt_target,
     convert_compose,
     convert_docker,
@@ -37,7 +38,7 @@ def test_hospital_dockerfile_converts():
     result = convert_dockerfile("Dockerfile", source)
     text = result.content
     assert result.status == "changed"
-    assert f"FROM {JAZZY_BASE_IMAGE}" in text and "osrf/ros:noetic" not in text and "/opt/ros/noetic" not in text
+    assert f"FROM {JAZZY_DESKTOP_FULL_IMAGE}" in text and "osrf/ros:noetic" not in text and "/opt/ros/noetic" not in text
     assert "ros-jazzy-dwb-core" in text
     assert "colcon build --symlink-install" in text and "catkin_make" not in text
     assert "source /opt/ros/jazzy/setup.bash" in text
@@ -56,7 +57,7 @@ def test_dockerfile_without_vendored_context_has_no_vcs_step():
     source = "FROM osrf/ros:noetic-desktop-full\nRUN catkin_make\n"
     result = convert_dockerfile("Dockerfile", source, None, LaunchContext())
     assert "vcs" not in result.content
-    assert result.content == f"FROM {JAZZY_BASE_IMAGE}\nRUN . /opt/ros/jazzy/setup.bash && colcon build --symlink-install\n"
+    assert result.content == f"FROM {JAZZY_DESKTOP_FULL_IMAGE}\nRUN . /opt/ros/jazzy/setup.bash && colcon build --symlink-install\n"
 
 
 def test_dockerfile_entrypoint_env_and_drops():
@@ -256,7 +257,8 @@ def test_property_13_dockerfile_conversion(images, mapped, unmapped, build):
     source = f"{froms}RUN apt-get install -y git{packages}\nRUN source /opt/ros/noetic/setup.bash && {build}\n"
     result = convert_docker("Dockerfile", source)
     froms_out = [line for line in result.content.splitlines() if line.startswith("FROM")]
-    assert froms_out == [f"FROM {JAZZY_BASE_IMAGE}"] * len(images)
+    expected = [JAZZY_DESKTOP_FULL_IMAGE if "desktop-full" in image else JAZZY_BASE_IMAGE for image in images]
+    assert froms_out == [f"FROM {image}" for image in expected]
     for name in mapped:
         assert f"ros-noetic-{name}" not in result.content
     for name in unmapped:

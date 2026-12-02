@@ -132,10 +132,15 @@ class TopicsSpec:
     node_map: Mapping[str, str] = field(default_factory=dict)
     topics: tuple[TopicMapping, ...] = ()
     tolerances: Tolerances = field(default_factory=Tolerances)
+    # ``key:=value`` launch arguments, e.g. the robot name and spawn pose of a compose service.
+    launch_args_ros1: Mapping[str, str] = field(default_factory=dict)
+    launch_args_ros2: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.robot_id:
             raise ValueError("topics spec needs a robot_id")
+        object.__setattr__(self, "launch_args_ros1", _str_map(self.launch_args_ros1))
+        object.__setattr__(self, "launch_args_ros2", _str_map(self.launch_args_ros2))
         object.__setattr__(self, "node_map", {_absolute(k): _absolute(v) for k, v in _str_map(self.node_map).items()})
         object.__setattr__(self, "topics", tuple(sorted(self.topics, key=lambda item: item.ros1_name)))
         names = [item.ros1_name for item in self.topics]
@@ -149,10 +154,15 @@ class TopicsSpec:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        launch: dict[str, Any] = {"ros1": self.launch_ros1, "ros2": self.launch_ros2}
+        if self.launch_args_ros1:
+            launch["ros1_args"] = dict(self.launch_args_ros1)
+        if self.launch_args_ros2:
+            launch["ros2_args"] = dict(self.launch_args_ros2)
         return {
             "schema_version": TOPICS_SCHEMA_VERSION,
             "robot_id": self.robot_id,
-            "launch": {"ros1": self.launch_ros1, "ros2": self.launch_ros2},
+            "launch": launch,
             "odometry_topic": self.odometry_topic,
             "node_map": dict(sorted(self.node_map.items())),
             "topics": [item.to_dict() for item in self.topics],
@@ -177,6 +187,8 @@ class TopicsSpec:
             node_map=data.get("node_map") or {},
             topics=tuple(TopicMapping.from_dict(item) for item in topics),
             tolerances=Tolerances.from_dict(data.get("tolerances")),
+            launch_args_ros1=launch.get("ros1_args") or {},
+            launch_args_ros2=launch.get("ros2_args") or {},
         )
 
     def to_yaml(self) -> str:
@@ -317,13 +329,33 @@ class ScenarioSpec:
     robot_model: str | None = None
     spawn: Mapping[str, float] = field(default_factory=dict)
     goals: tuple[ScenarioGoal, ...] = ()
+    # Optional: a launch file (keys ``ros1`` and ``ros2``) that brings up the world and the map, and
+    # a robot launch that spawns the robot and starts its own localization and navigation.
+    world_launch: Mapping[str, str] = field(default_factory=dict)
+    robot_spawns_itself: bool = False
+
+    def world_launch_path(self, simulator: Literal["classic", "harmonic"]) -> str | None:
+        return self.world_launch.get("ros1" if simulator == "classic" else "ros2") or None
 
     def assets(self, simulator: Literal["classic", "harmonic"]) -> dict[str, str | None]:
         world = self.classic_world if simulator == "classic" else self.harmonic_world
         return {"world": world, "map": self.map, "robot_model": self.robot_model}
 
+    def required_assets(self, simulator: Literal["classic", "harmonic"]) -> dict[str, str | None]:
+        """The files that must exist: a world launch replaces world and map, a self-spawning robot the model."""
+        assets = self.assets(simulator)
+        if self.world_launch_path(simulator):
+            required: dict[str, str | None] = {"world_launch": self.world_launch_path(simulator)}
+        else:
+            required = {"world": assets["world"]}
+            if simulator == "harmonic" and self.map:
+                required["map"] = self.map
+        if not self.robot_spawns_itself:
+            required["robot_model"] = assets["robot_model"]
+        return required
+
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "classic_world": self.classic_world,
             "harmonic_world": self.harmonic_world,
             "map": self.map,
@@ -331,6 +363,11 @@ class ScenarioSpec:
             "spawn": dict(self.spawn),
             "goals": [goal.to_dict() for goal in self.goals],
         }
+        if self.world_launch:
+            data["world_launch"] = dict(self.world_launch)
+        if self.robot_spawns_itself:
+            data["robot_spawns_itself"] = True
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ScenarioSpec":
@@ -342,6 +379,7 @@ class ScenarioSpec:
         return cls(
             data.get("classic_world"), data.get("harmonic_world"), data.get("map"),
             data.get("robot_model"), {str(k): float(v) for k, v in dict(data.get("spawn") or {}).items()}, goals,
+            _str_map(data.get("world_launch")), data.get("robot_spawns_itself") is True,
         )
 
 

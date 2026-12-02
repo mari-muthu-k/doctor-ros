@@ -5,7 +5,8 @@ Standard library plus ROS 2 ``launch`` only.  It prints one JSON report on
 stdout and collects every failure before reporting:
 
 * ``py_compile`` of every Fleet Python file,
-* a scan for leftover ``rospy``, ``actionlib`` and ``tf`` references,
+* a scan for leftover ``rospy``, ``actionlib`` and ``tf`` references, and for
+  ROS 1 commands (``roscore``, ``roslaunch``, ...) in Dockerfiles and compose files,
 * a load of every Fleet launch file with the ROS 2 launch parser.
 
 Usage: ``verify_fleet.py --src /ws/src [--install /ws/install] [--exclude NAME]...``
@@ -41,6 +42,17 @@ _LAUNCH_PKG_ATTR = re.compile(r"""\b(?:pkg|package)\s*[=:]\s*["']?(?P<name>%s)(?
 _LAUNCH_FIND = re.compile(
     r"\$\(\s*(?:find|find-pkg-share|find-pkg-prefix|find-pkg)\s+(?P<name>%s)\s*\)" % _BANNED_ALT
 )
+
+
+# ROS 1 commands that must not survive in a fleet Dockerfile or compose file.
+ROS1_COMMANDS = ("roscore", "rosrun", "roslaunch", "rosservice", "rostopic", "rospack", "rosparam")
+_ROS1_COMMAND = re.compile(r"(?<![\w\-./])(?P<name>%s)(?![\w\-])" % "|".join(ROS1_COMMANDS))
+_COMPOSE_NAME = re.compile(r"^(docker-compose[\w.\-]*|compose)\.ya?ml$", re.IGNORECASE)
+
+
+def _is_docker_file(name):
+    lower = name.lower()
+    return lower == "dockerfile" or lower.startswith("dockerfile.") or lower.endswith(".dockerfile")
 
 
 def _blank_xml_comments(text):
@@ -110,9 +122,12 @@ def _scan_pattern(text, patterns, comment_free):
 def scan_banned_references(text, kind):
     """Return ``[{"line", "reference", "text"}]`` for leftover ROS 1 references.
 
-    ``kind`` is ``python``, ``package_xml``, ``cmake`` or ``launch``.  ``tf2``,
-    ``tf2_ros`` and similar names never match, because only the exact names
-    ``rospy``, ``actionlib`` and ``tf`` count.  Comments are not scanned.
+    ``kind`` is ``python``, ``package_xml``, ``cmake``, ``launch``, ``dockerfile``
+    or ``compose``.  ``tf2``, ``tf2_ros`` and similar names never match, because
+    only the exact names ``rospy``, ``actionlib`` and ``tf`` count.  A Dockerfile
+    or compose file is checked for ROS 1 commands (``roscore``, ``rosrun``,
+    ``roslaunch``, ``rosservice``, ``rostopic``, ``rospack``, ``rosparam``).
+    Comments are not scanned.
     """
     if kind == "python":
         return _scan_python(text)
@@ -121,6 +136,9 @@ def scan_banned_references(text, kind):
     if kind == "cmake":
         stripped = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
         return _scan_pattern(text, (_CMAKE_TOKEN,), stripped)
+    if kind in ("dockerfile", "compose"):
+        cleaned = "\n".join(_strip_hash_comment(line) for line in text.splitlines())
+        return _scan_pattern(text, (_ROS1_COMMAND,), cleaned)
     if kind == "launch":
         cleaned = _blank_xml_comments(text)
         cleaned = "\n".join(
@@ -290,9 +308,23 @@ def _scan_files(targets):
     return failures
 
 
+def collect_docker_files(src):
+    """Dockerfiles and compose files under ``src`` (vendored packages are cloned outside it)."""
+    targets = []
+    for current, dirs, names in os.walk(src):
+        dirs[:] = sorted(item for item in dirs if item not in SKIPPED_DIRS)
+        for name in sorted(names):
+            if _is_docker_file(name):
+                targets.append((os.path.join(current, name), "dockerfile"))
+            elif _COMPOSE_NAME.match(name):
+                targets.append((os.path.join(current, name), "compose"))
+    return targets
+
+
 def verify(src, install=None, exclude=()):
     packages = find_fleet_packages(src, set(exclude))
     files = collect_files(packages, install)
+    files["scan"] = sorted(set(files["scan"]) | set(collect_docker_files(src)))
     compile_paths = files["python"] + files["installed_python"]
     compile_failures = compile_files(compile_paths)
     scan_failures = _scan_files(files["scan"])

@@ -67,6 +67,8 @@ Call `verify` with `record_baseline: true` the first time. For each robot with F
 - An UNRESOLVED result caused by a missing dependency (runtime, image, simulator, asset or baseline) cannot be fixed by editing code. Stop and ask the user.
 - Never edit `migration/verification.json` or the attempt counters.
 
+`verify` starts each robot from its compose service and records the launch file and arguments in `migration/baseline/<robot_id>/topics.yaml` (`launch.ros1`, `launch.ros2`, `launch.ros1_args`, `launch.ros2_args`). In `inputs.yaml`, a `scenario` can set two optional fields when the robot launch spawns the cart and runs its own localization and navigation: `world_launch` (`ros1` and `ros2` paths of the launch that brings up the world and the map) and `robot_spawns_itself: true`. The harness then starts `world_launch`, skips its own spawn and Nav2 bringup, and waits for the robot's own `move_base` or `navigate_to_pose`. Ask the user for these paths when the robot launch spawns itself.
+
 The hook in `dev.kiro/hooks/verify-self-repair.json` repeats these rules after every `verify` call (see "Install the hook" below).
 
 ### 5. Fleet configuration

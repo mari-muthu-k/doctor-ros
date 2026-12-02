@@ -92,7 +92,13 @@ def _command_text(command: Any) -> str | None:
 
 
 class ComposeRobotReader:
-    """Find ``roslaunch`` services in parsed compose YAML."""
+    """Find ``roslaunch`` services in parsed compose YAML.
+
+    With ``accept_ros2`` a migrated ``ros2 launch <package> <file>`` command counts too.
+    """
+
+    def __init__(self, accept_ros2: bool = False) -> None:
+        self.accept_ros2 = accept_ros2
 
     def read(self, data: Any, path: str = "") -> tuple[ComposeLaunch, ...]:
         services = data.get("services") if isinstance(data, Mapping) else None
@@ -117,9 +123,13 @@ class ComposeRobotReader:
             tokens = shlex.split(text, posix=True)
         except ValueError:
             return None
-        try:
-            start = next(index for index, token in enumerate(tokens) if token == "roslaunch")
-        except StopIteration:
+        start = next((index for index, token in enumerate(tokens) if token == "roslaunch"), None)
+        if start is None and self.accept_ros2:
+            start = next(
+                (index + 1 for index, token in enumerate(tokens[:-1]) if token == "ros2" and tokens[index + 1] == "launch"),
+                None,
+            )
+        if start is None:
             return None
         positional = tokens[start + 1:start + 3]
         if len(positional) < 2 or any(_ARGUMENT.match(token) for token in positional):

@@ -7,7 +7,12 @@ names it.
 
 Dockerfile:
 
-* every ``FROM`` becomes ``JAZZY_BASE_IMAGE`` (stage references and ``scratch`` are kept)
+* every ``FROM`` becomes ``JAZZY_BASE_IMAGE``, and ``osrf/ros:*desktop-full`` becomes
+  ``JAZZY_DESKTOP_FULL_IMAGE`` (it has Gazebo Harmonic, ``ros_gz``, xacro and robot_state_publisher);
+  stage references and ``scratch`` are kept
+* ``rosrun``, ``rostopic``, ``rosservice`` and ``rospack find`` become ``ros2 run``, ``ros2 topic``,
+  ``ros2 service`` and ``ros2 pkg prefix --share``; the Gazebo Classic spawn service check becomes a
+  ``gz service -l | grep /create`` check
 * ``ros-noetic-*`` apt packages go through ``RENAME_TABLE`` (the helper ``jazzy_dependencies``
   uses). Packages that exist on Jazzy under the same name follow the packaged Jazzy snapshot.
   Vendored packages and packages without a ROS 2 counterpart are dropped from the apt line with
@@ -56,6 +61,23 @@ _KEYWORDS = frozenset({
 })
 _NAME_BOUNDARY = r"(?<![\w\-./])"
 _ROSLAUNCH = re.compile(_NAME_BOUNDARY + r"roslaunch(?![\w\-])")
+# ROS 1 command words and their ROS 2 spelling (also as separate list items: ``["rosrun", ...]``).
+ROS2_COMMANDS: dict[str, tuple[str, ...]] = {
+    "roslaunch": ("ros2", "launch"),
+    "rosrun": ("ros2", "run"),
+    "rostopic": ("ros2", "topic"),
+    "rosservice": ("ros2", "service"),
+}
+_ROS_TOOLS = re.compile(_NAME_BOUNDARY + r"(?P<tool>rosrun|rostopic|rosservice)(?![\w\-])")
+_ROSPACK_FIND = re.compile(_NAME_BOUNDARY + r"rospack\s+find(?![\w\-])")
+# ``rosservice list | grep -q /gazebo/spawn_urdf_model`` waits for Gazebo Classic. Harmonic has no ROS
+# service for it: ``ros_gz_sim create`` calls the gz service ``/world/<name>/create``.
+_SPAWN_SERVICE_CHECK = re.compile(
+    _NAME_BOUNDARY + r"(?:rosservice|ros2\s+service)\s+list(?P<redirect>(?:\s+\d?>\S+)*)\s*\|\s*grep\s+(?P<flags>(?:-\w+\s+)*)"
+    r"""(?P<q>["']?)/gazebo/spawn_urdf_model(?P=q)"""
+)
+JAZZY_DESKTOP_FULL_IMAGE = "osrf/ros:jazzy-desktop-full"
+_DESKTOP_FULL = re.compile(r"osrf/ros:[\w.\-]*desktop-full[\w.\-]*", re.I)
 _ROSCORE = _NAME_BOUNDARY + r"roscore(?![\w\-])"
 _ROSCORE_WITH_OPERATOR = re.compile(_ROSCORE + r"[ \t]*(?:&&|;|&(?!&))[ \t]*")
 _OPERATOR_WITH_ROSCORE = re.compile(r"[ \t]*(?:&&|;)[ \t]*" + _ROSCORE)
@@ -80,6 +102,11 @@ def _common(text: str) -> str:
     text = re.sub(r"/devel/setup\.(bash|sh|zsh)\b", r"/install/setup.\1", text)
     text = re.sub(r"""(--rosdistro(?:=|\s+)["']?)noetic\b""", r"\1jazzy", text)
     text = re.sub(r"""(\bROS_DISTRO(?:=|:\s*|\s+)["']?)noetic\b""", r"\1jazzy", text)
+    text = _SPAWN_SERVICE_CHECK.sub(
+        lambda match: f"gz service -l{match.group('redirect')} | grep {match.group('flags')}/create", text,
+    )
+    text = _ROSPACK_FIND.sub("ros2 pkg prefix --share", text)
+    text = _ROS_TOOLS.sub(lambda match: " ".join(ROS2_COMMANDS[match.group("tool")]), text)
     return _ROSLAUNCH.sub("ros2 launch", text)
 
 
@@ -211,10 +238,12 @@ def _convert_from(item: _Item, state: _State) -> list[str]:
     keep = image.lower() == "scratch" or image.lower() in state.stages
     if alias:
         state.stages.add(alias.group(1).lower())
-    if keep or image == JAZZY_BASE_IMAGE:
+    # ros:jazzy has no Gazebo Harmonic, ros_gz, xacro or robot_state_publisher: keep a desktop-full base.
+    target = JAZZY_DESKTOP_FULL_IMAGE if _DESKTOP_FULL.fullmatch(image) else JAZZY_BASE_IMAGE
+    if keep or image == target or (target == JAZZY_DESKTOP_FULL_IMAGE and "jazzy" in image.lower()):
         return item.lines
     state.changed = True
-    return (match.group("head") + JAZZY_BASE_IMAGE + match.group("tail")).split("\n")
+    return (match.group("head") + target + match.group("tail")).split("\n")
 
 
 def _convert_apt(lines: list[str], state: _State) -> tuple[list[str], list[str]]:
@@ -310,8 +339,8 @@ def _convert_command(item: _Item) -> list[str] | None:
                 return None
             new: list[str] = []
             for value in values:
-                if value == "roslaunch":
-                    new.extend(["ros2", "launch"])
+                if value in ROS2_COMMANDS:
+                    new.extend(ROS2_COMMANDS[value])
                     continue
                 cleaned = _drop_roscore(_common(value))
                 if _BARE_ROSCORE.fullmatch(value) or (cleaned != value and not cleaned.strip()):
@@ -592,13 +621,21 @@ def convert_compose(
         if _skippable(line):
             output.append(line)
             continue
-        exact = re.match(r"""(?P<head>\s*-\s*)(?P<q>["']?)roslaunch(?P=q)(?P<tail>\s*(?:#.*)?)$""", line)
+        exact = re.match(
+            r"""(?P<head>\s*-\s*)(?P<q>["']?)(?P<tool>roslaunch|rosrun|rostopic|rosservice)(?P=q)(?P<tail>\s*(?:#.*)?)$""", line,
+        )
         if exact:
             q = exact.group("q")
-            output.append(f"{exact.group('head')}{q}ros2{q}")
-            output.append(f"{exact.group('head')}{q}launch{q}{exact.group('tail')}")
+            first, second = ROS2_COMMANDS[exact.group("tool")]
+            output.append(f"{exact.group('head')}{q}{first}{q}")
+            output.append(f"{exact.group('head')}{q}{second}{q}{exact.group('tail')}")
             continue
-        line = re.sub(r"""([\[,]\s*)(["'])roslaunch\2""", r"\1\2ros2\2, \2launch\2", line)
+        line = re.sub(
+            r"""([\[,]\s*)(["'])(roslaunch|rosrun|rostopic|rosservice)\2""",
+            lambda m: f"{m.group(1)}{m.group(2)}{ROS2_COMMANDS[m.group(3)][0]}{m.group(2)}, "
+                      f"{m.group(2)}{ROS2_COMMANDS[m.group(3)][1]}{m.group(2)}",
+            line,
+        )
         line = _drop_roscore(_common(line))
         line = re.sub(r"""(\bimage\s*:\s*["']?[^\s"'#]*:)noetic(?![\w.])""", r"\1jazzy", line)
         output.append(line)
@@ -655,6 +692,6 @@ class DockerJazzyRule:
 
 
 __all__ = [
-    "DOCKER_RULE_ID", "JAZZY_BASE_IMAGE", "DockerJazzyRule", "apt_target", "convert_compose", "convert_docker",
+    "DOCKER_RULE_ID", "JAZZY_BASE_IMAGE", "JAZZY_DESKTOP_FULL_IMAGE", "ROS2_COMMANDS", "DockerJazzyRule", "apt_target", "convert_compose", "convert_docker",
     "convert_dockerfile", "is_compose_file", "is_dockerfile",
 ]

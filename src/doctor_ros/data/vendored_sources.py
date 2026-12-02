@@ -22,12 +22,18 @@ class VendoredPackage:
     branch: str
     commit: str                       # 40 lowercase hex
     overlay_files: tuple[str, ...]    # package-data paths relative to doctor_ros/data
+    ros1_branch: str | None = None    # optional ROS 1 source (same repo) for the Noetic baseline build
+    ros1_commit: str | None = None    # 40 lowercase hex, required with ros1_branch
 
     def __post_init__(self) -> None:
         if not self.name or not self.git_url or not self.branch:
             raise ValueError(f"vendored package {self.name!r} needs a name, git URL and branch")
         if not _COMMIT.fullmatch(self.commit):
             raise ValueError(f"vendored package {self.name!r}: commit must be a 40-character lowercase hex SHA")
+        if bool(self.ros1_branch) != bool(self.ros1_commit):
+            raise ValueError(f"vendored package {self.name!r}: ros1_branch and ros1_commit go together")
+        if self.ros1_commit and not _COMMIT.fullmatch(self.ros1_commit):
+            raise ValueError(f"vendored package {self.name!r}: ros1_commit must be a 40-character lowercase hex SHA")
         data = files("doctor_ros").joinpath("data")
         for relative in self.overlay_files:
             if not data.joinpath(*relative.split("/")).is_file():
@@ -55,6 +61,8 @@ SOURCE_TABLE: Mapping[str, VendoredPackage] = _validated((
             f"{_OVERLAY_DIR}/fetch_fuel_models.py",
             f"{_OVERLAY_DIR}/hooks/gz_resource_path.sh.in",
         ),
+        ros1_branch="ros1",
+        ros1_commit="39969a9d250135835cf13b480865647d1a87b6f4",
     ),
 ))
 
@@ -65,6 +73,11 @@ def overlay_destination(package: VendoredPackage, relative: str) -> str:
     if not relative.startswith(prefix):
         raise ValueError(f"{relative!r} is not an overlay file of {package.name!r}")
     return relative[len(prefix):]
+
+
+def ros1_vendored(packages: Iterable[VendoredPackage]) -> tuple[VendoredPackage, ...]:
+    """The entries that have a ROS 1 source, in the given order."""
+    return tuple(item for item in packages if item.ros1_branch and item.ros1_commit)
 
 
 def vendored_in(names: Iterable[str]) -> tuple[VendoredPackage, ...]:
@@ -87,5 +100,5 @@ def repos_file_text(packages: Iterable[VendoredPackage]) -> str:
 
 
 __all__ = [
-    "SOURCE_TABLE", "VendoredPackage", "overlay_destination", "repos_file_text", "vendored_in",
+    "SOURCE_TABLE", "VendoredPackage", "overlay_destination", "repos_file_text", "ros1_vendored", "vendored_in",
 ]

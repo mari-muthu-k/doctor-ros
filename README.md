@@ -165,13 +165,31 @@ What uses it:
 
 ### Vendored dependencies
 
-Some packages have no Jazzy release and are carried by Doctor ROS from a source table in `src/doctor_ros/data/vendored_sources.py`. The first entry is `aws_robomaker_hospital_world`, pinned to a commit with an overlay that removes the Gazebo Classic and pip requirements, fetches the Fuel models and sets `GZ_SIM_RESOURCE_PATH`. `migrate` writes `fleet.repos` from the table when the fleet depends on a vendored package, and `analyze` and `migrate` show those packages as `vendored`, not `not on jazzy`.
+Some packages have no Jazzy release and are carried by Doctor ROS from a source table in `src/doctor_ros/data/vendored_sources.py`. The first entry is `aws_robomaker_hospital_world`, pinned to a commit with an overlay that removes the Gazebo Classic and pip requirements, fetches the Fuel models and sets `GZ_SIM_RESOURCE_PATH`. `migrate` writes `fleet.repos` from the table when the fleet depends on a vendored package, and `analyze` and `migrate` show those packages as `vendored`, not `not on jazzy`. An entry can also carry a ROS 1 source (`ros1_branch`, `ros1_commit`, same repository). `verify` clones it into the Noetic baseline workspace before `rosdep` and `catkin_make`, and clones and overlays the Jazzy source into the verify workspace the same way `build` does.
 
 ## Build
 
-`build` runs `rosdep install` and `colcon build` in one Jazzy container. Before colcon it clones each vendored package at its pinned commit and applies the overlay; a failure stops the build and names the package and the step. After colcon succeeds, `build` checks the fleet in the same container: `py_compile` on its Python files, a scan for leftover `rospy`, `actionlib` and `tf` (not `tf2`) in Python, `package.xml`, `CMakeLists.txt` and launch files, a parse of every launch file, and `rosdep` for build and exec keys with vendored packages counted as workspace packages. All failures are listed with path and line. `build` reports `success` only when colcon exits 0 and all four checks pass, so success means the fleet is converted. Because the container only compiles, `rosdep install` installs build-time dependencies only (`build`, `buildtool`, `build_export`, `buildtool_export` and `test`). Runtime `exec_depend` packages are not installed, and the resolve step still reports missing runtime keys.
+`build` runs `rosdep install` and `colcon build` in one Jazzy container. Before colcon it clones each vendored package at its pinned commit and applies the overlay; a failure stops the build and names the package and the step. After colcon succeeds, `build` checks the fleet in the same container: `py_compile` on its Python files, a scan for leftover `rospy`, `actionlib` and `tf` (not `tf2`) in Python, `package.xml`, `CMakeLists.txt` and launch files, a parse of every launch file, and `rosdep` for build and exec keys with vendored packages counted as workspace packages. All failures are listed with path and line. `build` reports `success` only when colcon exits 0 and all four checks pass, so success means the fleet is converted. The scan also flags ROS 1 commands (`roscore`, `rosrun`, `roslaunch`, `rosservice`, `rostopic`, `rospack`, `rosparam`) left in a Dockerfile or compose file under the fleet source. Because the container only compiles, `rosdep install` installs build-time dependencies only (`build`, `buildtool`, `build_export`, `buildtool_export` and `test`). Runtime `exec_depend` packages are not installed, and the resolve step still reports missing runtime keys.
 
 Each step has a 1800-second limit. To change it, set `DOCTOR_ROS_BUILD_TIMEOUT` (seconds) in the environment of the MCP server or CLI, for example `DOCTOR_ROS_BUILD_TIMEOUT=3600`. A value that is not a positive number is ignored. A timeout is reported as a `process_timeout` diagnostic that names the step and the limit.
+
+## Verify: per-robot launch and scenario
+
+`verify` starts each robot from its compose service (`package`, launch file and `key:=value` arguments, for example `robot.launch name:=linen_bot x:=-5.00`). The launch files and arguments are recorded in `migration/baseline/<robot_id>/topics.yaml` under `launch` (`ros1`, `ros2`, `ros1_args`, `ros2_args`), and `launch.ros2` follows the launch renames in `migration/changes.json`. A robot without a compose service falls back to the first launch file by name. Edit `topics.yaml` to override.
+
+`inputs.yaml` `scenario` takes two optional fields for a robot launch that spawns the cart and runs its own localization and navigation:
+
+```yaml
+scenario:
+  world_launch:                 # launch that brings up the world and the map
+    ros1: launch/hospital_sim.launch
+    ros2: launch/hospital_sim.launch.xml
+  robot_spawns_itself: true     # skip the harness spawn and Nav2 bringup
+```
+
+With them, the harness starts `world_launch` instead of the bare world, does not spawn the robot or start `nav2_bringup`, and waits for the robot's own `move_base` (ROS 1) or `navigate_to_pose` (ROS 2). `world_launch` replaces the `classic_world`, `harmonic_world` and `map` files, and `robot_spawns_itself` replaces `robot_model`. Without the fields nothing changes.
+
+Gazebo Harmonic renders headless with software rendering (Xvfb and Mesa llvmpipe in the jazzy-sim image). If the lidar topic does not appear within 60 s, the scenario is UNRESOLVED with a `gazebo` reason. Rebuild the `doctor-ros-noetic` and `doctor-ros-jazzy-sim` images after updating, since their Dockerfiles changed.
 
 ## Fleets in a subfolder
 
