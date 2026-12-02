@@ -299,6 +299,7 @@ def test_robot_launch_spawn_include_sim_time_and_robot_description():
     rsp = next(n for n in group.findall("node") if n.get("exec") == "robot_state_publisher")
     description = rsp.find("param[@name='robot_description']").get("value")
     assert description.startswith('$(command "xacro ')
+    assert rsp.find("param[@name='robot_description']").get("type") == "str"
     include = root.find("include")
     assert include.get("file") == "$(find-pkg-share hospital_fleets)/move_base_hospital.launch.xml"
 

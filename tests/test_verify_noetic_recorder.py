@@ -96,7 +96,10 @@ def test_records_graph_bag_and_navigation_in_order(tmp_path):
 
     session = runtime.sessions[0]
     assert session["image"] == "doctor-ros-noetic:latest"
-    assert session["env"] == {"ROS_NAMESPACE": "robot_1"}
+    assert session["env"] == {}
+    # The launch file ("x") does not namespace itself, so only its roslaunch gets ROS_NAMESPACE.
+    assert any("ROS_NAMESPACE=robot_1 roslaunch /repo/launch/fleet.launch" in c for c in runtime.commands)
+    assert not any("ROS_NAMESPACE" in c for c in runtime.commands if "empty_world.launch" in c)
     mounts = {mount.target: mount for mount in session["mounts"]}
     assert mounts["/ws/src/fleet_bot"].readonly and mounts["/ws/src/fleet_bot"].source == str(plan.worktree.resolve())
     assert mounts["/repo"].readonly

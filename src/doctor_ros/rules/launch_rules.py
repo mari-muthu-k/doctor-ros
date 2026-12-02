@@ -407,7 +407,11 @@ class _Converter:
             if not isinstance(loaded, str):
                 extra.append(self.todo(f"param {name} has type=str but its value would become a {type(loaded).__name__} in ROS 2"))
         clean = name.lstrip("~/").replace("/", ".")
-        return [ET.Element("param" if in_node else "set_parameter", {"name": clean, "value": value}), *extra]
+        attributes = {"name": clean, "value": value}
+        if in_node and ("command" in element.attrib or element.attrib.get("type") == "str"):
+            # launch_ros would otherwise parse the value as YAML (xacro output is not valid YAML).
+            attributes["type"] = "str"
+        return [ET.Element("param" if in_node else "set_parameter", attributes), *extra]
 
     # --- containers -----------------------------------------------------
     def convert_children(self, parent: ET.Element, out: ET.Element, namespaces: list[str]) -> None:
@@ -461,7 +465,7 @@ class _Converter:
                 out[index] = self.todo("robot_description has no robot_state_publisher node in the same scope; add the parameter to the node that needs it")
             else:
                 out.remove(marker)
-                target.append(ET.Element("param", {"name": "robot_description", "value": value}))
+                target.append(ET.Element("param", {"name": "robot_description", "value": value, "type": "str"}))
 
     def copy_element(self, element: ET.Element) -> ET.Element:
         copy = ET.Element(_local(element.tag), {key: self.subst(val) for key, val in element.attrib.items()})

@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shlex
+import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from importlib.resources import files
 from typing import Any, Mapping, Sequence
@@ -86,6 +88,67 @@ def _missing_assets(workspace: Path, assets: dict[str, str | None], required: tu
 def _launch_args(arguments: Mapping[str, str]) -> str:
     """`` key:=value`` words for roslaunch / ros2 launch, each shell-quoted."""
     return "".join(f" {q(f'{key}:={value}')}" for key, value in arguments.items())
+
+
+def _namespace(value: str | None) -> str:
+    return (value or "").strip("/")
+
+
+def _qualified(namespace: str, name: str) -> str:
+    """``/<ns>/<name>`` for a namespaced robot; absolute names and un-namespaced robots keep the name."""
+    if not namespace or name.startswith("/"):
+        return name
+    return f"/{namespace}/{name}"
+
+
+def _launch_self_namespaces(worktree: Path, launch: str, arguments: Mapping[str, str], namespace: str) -> bool:
+    """True when the launch (or a file it includes) sets ns=, or an argument equals the robot namespace."""
+    if any(str(value).strip("/") == namespace for value in arguments.values()):
+        return True
+    return _sets_namespace(Path(worktree), Path(worktree) / launch, set())
+
+
+def _sets_namespace(root: Path, path: Path, seen: set[Path]) -> bool:
+    try:
+        resolved = path.resolve()
+        if resolved in seen or not path.is_file():
+            return False
+        seen.add(resolved)
+        tree = ET.parse(path)
+    except (OSError, ET.ParseError):
+        return False
+    for element in tree.iter():
+        if element.tag in {"group", "node", "include"} and element.attrib.get("ns"):
+            return True
+    for element in tree.iter("include"):
+        target = _include_path(root, path, element.attrib.get("file", ""))
+        if target is not None and _sets_namespace(root, target, seen):
+            return True
+    return False
+
+
+def _include_path(root: Path, current: Path, value: str) -> Path | None:
+    """Resolve ``$(find pkg)/x`` and ``$(dirname)/x`` include paths; None when it cannot be resolved statically."""
+    found = re.match(r"\$\(find\s+([^)\s]+)\)/?(.*)$", value)
+    if found:
+        for manifest in root.rglob("package.xml"):
+            if manifest.parent.name == found.group(1) or _package_name(manifest) == found.group(1):
+                return manifest.parent / found.group(2)
+        return None
+    if value.startswith("$(dirname)"):
+        return current.parent / value[len("$(dirname)"):].lstrip("/")
+    if "$(" in value:
+        return None
+    candidate = Path(value)
+    return candidate if candidate.is_absolute() else current.parent / candidate
+
+
+def _package_name(manifest: Path) -> str | None:
+    try:
+        name = ET.parse(manifest).getroot().find("name")
+    except (OSError, ET.ParseError):
+        return None
+    return name.text.strip() if name is not None and name.text else None
 
 
 def _goals_json(scenario: ScenarioSpec) -> str:
@@ -177,7 +240,7 @@ class NoeticBaselineRecorder(_SessionAdapter):
             missing = Unavailable("asset", f"ROS 1 launch file not found at the baseline commit: {plan.launch}")
             return BaselineObservation(missing, None, missing, log_text="launch file missing\n")
         scenario = plan.inputs.scenario if plan.inputs else None
-        env = {"ROS_NAMESPACE": plan.namespace.strip("/")} if plan.namespace and plan.namespace.strip("/") else {}
+        env: dict[str, str] = {}
         mounts = _mounts(plan.worktree, plan.layout, output, ("build", "devel"), "noetic")
         try:
             with self.runtime.start_session(plan.image, mounts, env) as session:
@@ -219,7 +282,11 @@ class NoeticBaselineRecorder(_SessionAdapter):
                 gazebo_ready = self._start_gazebo(session, plan, scenario, log, ws)
                 if not gazebo_ready:
                     navigation = Unavailable("gazebo", "Gazebo Classic did not start headless in the Noetic container")
-        launch = f"roslaunch {q(_repo_path(plan.launch or ''))}{_launch_args(plan.launch_args)}"
+        ns = _namespace(plan.namespace)
+        prefix = ""
+        if ns and not _launch_self_namespaces(Path(plan.worktree), plan.launch or "", plan.launch_args, ns):
+            prefix = f"ROS_NAMESPACE={q(ns)} "
+        launch = f"{prefix}roslaunch {q(_repo_path(plan.launch or ''))}{_launch_args(plan.launch_args)}"
         self._exec(session, log, f"{ws} && {launch} > /out/launch.log 2>&1", detach=True)
         nodes = self._exec(session, log, f"{ws} && for i in $(seq 60); do rosnode list 2>/dev/null | grep -v '^/rosout$' | grep -q . && break; sleep 1; done; sleep 3; rosnode list")
         app_nodes = [line for line in nodes.stdout.splitlines() if line.strip() and line.strip() != "/rosout"]
@@ -247,15 +314,16 @@ class NoeticBaselineRecorder(_SessionAdapter):
             # The robot launch started the cart and its own navigation: wait for its move_base.
             waited = self._exec(
                 session, log,
-                f"{ws} && timeout 180 bash -c 'until rostopic list 2>/dev/null | grep -q /move_base/status; do sleep 2; done'",
+                f"{ws} && timeout 180 bash -c 'until rostopic list 2>/dev/null | grep -q {q(_qualified(ns, 'move_base') if ns else '/move_base')}/status; do sleep 2; done'",
             )
             if not waited.succeeded:
                 gazebo_ready = False
                 navigation = Unavailable("baseline", "the robot's own move_base did not start within 180 s")
         if gazebo_ready and scenario is not None:
             (output / "goals.json").write_text(_goals_json(scenario), encoding="utf-8")
-            odom = q(plan.odometry_topic or "odom")
-            driven = self._exec(session, log, f"{ws} && python3 /out/ros1_probe.py navigate --goals /out/goals.json --out /out/navigation.json --odom {odom}")
+            odom = q(_qualified(ns, plan.odometry_topic or "odom"))
+            action = f" --action {q(_qualified(ns, 'move_base'))}" if ns else ""
+            driven = self._exec(session, log, f"{ws} && python3 /out/ros1_probe.py navigate --goals /out/goals.json --out /out/navigation.json --odom {odom}{action}")
             data = _read_json(output / "navigation.json")
             if driven.exit_code == 3:
                 navigation = Unavailable("baseline", "the move_base action server did not become available")
@@ -313,8 +381,6 @@ class JazzySimRunner(_SessionAdapter):
         if plan.input_bag is not None:
             mounts.append(Mount(str(Path(plan.input_bag).resolve()), "/bags/input", "bind", readonly=True))
         env = dict(HEADLESS_RENDERING_ENV)
-        if plan.namespace and plan.namespace.strip("/"):
-            env["ROS_NAMESPACE"] = plan.namespace.strip("/")
         try:
             with self.runtime.start_session(plan.image, mounts, env) as session:
                 return self._run(session, plan, log, output)
@@ -335,6 +401,7 @@ class JazzySimRunner(_SessionAdapter):
             failure = Unavailable("build", "the migrated workspace did not build in the jazzy-sim container")
             return MigratedObservation(failure, failure, failure, log_text=log.text(output))
         ws = f"{JAZZY_SETUP} && source /ws/install/setup.bash"
+        ns = _namespace(plan.namespace)
         navigation: Any = Unavailable("baseline", "the baseline has no scenario with navigation goals")
         assets: tuple[str, ...] = ()
         simulator_ready = False
@@ -382,7 +449,8 @@ class JazzySimRunner(_SessionAdapter):
                 "bag", "replayed outputs were not recorded")
         if simulator_ready and scenario is not None and scenario.robot_spawns_itself:
             # The robot launch spawned the cart and started its own navigation: wait for it.
-            waited = self._exec(session, log, f"{ws} && timeout 180 bash -c 'until ros2 action list 2>/dev/null | grep -q navigate_to_pose; do sleep 2; done'")
+            action = _qualified(ns, "navigate_to_pose")
+            waited = self._exec(session, log, f"{ws} && timeout 180 bash -c 'until ros2 action list 2>/dev/null | grep -q {q(action)}; do sleep 2; done'")
             if not waited.succeeded:
                 simulator_ready = False
                 navigation = Unavailable("nav2", "the robot's own navigate_to_pose did not appear within 180 s")
@@ -392,8 +460,9 @@ class JazzySimRunner(_SessionAdapter):
                     simulator_ready, navigation = False, sensor
         if simulator_ready and scenario is not None:
             (output / "goals.json").write_text(_goals_json(scenario), encoding="utf-8")
-            odom = q(plan.odometry_topic or "odom")
-            driven = self._exec(session, log, f"{ws} && python3 /out/ros2_probe.py navigate --goals /out/goals.json --out /out/navigation.json --odom {odom}")
+            odom = q(_qualified(ns, plan.odometry_topic or "odom"))
+            action = f" --action {q(_qualified(ns, 'navigate_to_pose'))}" if ns else ""
+            driven = self._exec(session, log, f"{ws} && python3 /out/ros2_probe.py navigate --goals /out/goals.json --out /out/navigation.json --odom {odom}{action}")
             nav_data = _read_json(output / "navigation.json")
             if driven.exit_code == 3:
                 navigation = Unavailable("nav2", "the NavigateToPose action server did not become available")

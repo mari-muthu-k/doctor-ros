@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -348,3 +349,121 @@ def test_strict_checks_flag_ros1_commands_in_dockerfile_and_compose(tmp_path):
     (tmp_path / "src" / "Dockerfile").write_text("FROM ros:jazzy\nRUN ros2 run a b\n", encoding="utf-8")
     (tmp_path / "src" / "docker-compose.yml").write_text("services:\n  b:\n    command: ros2 run a b\n", encoding="utf-8")
     assert fleet.verify(str(tmp_path / "src"))["failure_count"] == 0
+
+
+# 7. ROS_NAMESPACE is not applied to the whole session ---------------------------------------------
+
+def _launch_commands(runtime: RecordingRuntime) -> list[str]:
+    return [c for c in runtime.commands if "roslaunch /repo/launch/robot.launch" in c]
+
+
+def test_noetic_session_has_no_ros_namespace_and_probes_use_qualified_names(tmp_path):
+    plan = _noetic_plan(tmp_path, WORLD_LAUNCH, namespace="/linen_bot", odometry_topic="odom")
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, plan.output_dir)
+    NoeticBaselineRecorder(runtime).record(plan)
+    assert "ROS_NAMESPACE" not in runtime.sessions[0]["env"]
+    commands = runtime.commands
+    world = next(c for c in commands if "hospital_sim.launch" in c)
+    assert "ROS_NAMESPACE" not in world
+    assert any("grep -q /linen_bot/move_base/status" in c for c in commands)
+    probe = next(c for c in commands if "ros1_probe.py navigate" in c)
+    assert "--action /linen_bot/move_base" in probe and "--odom /linen_bot/odom" in probe
+
+
+def test_noetic_keeps_an_absolute_odometry_topic_and_unnamespaced_names(tmp_path):
+    plan = _noetic_plan(tmp_path, WORLD_LAUNCH, namespace="linen_bot", odometry_topic="/fleet/odom")
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, plan.output_dir)
+    NoeticBaselineRecorder(runtime).record(plan)
+    assert "--odom /fleet/odom" in next(c for c in runtime.commands if "ros1_probe.py navigate" in c)
+
+    bare = _noetic_plan(tmp_path / "bare", WORLD_LAUNCH)
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, bare.output_dir)
+    NoeticBaselineRecorder(runtime).record(bare)
+    probe = next(c for c in runtime.commands if "ros1_probe.py navigate" in c)
+    assert "--action" not in probe and probe.endswith("--odom odom")
+    assert any("grep -q /move_base/status" in c for c in runtime.commands)
+    assert not any("ROS_NAMESPACE" in c for c in runtime.commands)
+
+
+def test_roslaunch_is_prefixed_only_when_the_launch_does_not_namespace_itself(tmp_path):
+    plan = _noetic_plan(tmp_path, namespace="/linen_bot")
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, plan.output_dir)
+    NoeticBaselineRecorder(runtime).record(plan)
+    (launch,) = _launch_commands(runtime)
+    assert "ROS_NAMESPACE=linen_bot roslaunch /repo/launch/robot.launch" in launch
+
+    own = _noetic_plan(tmp_path / "own", namespace="/linen_bot")
+    (own.worktree / "launch/robot.launch").write_text(
+        '<launch><group ns="$(arg name)"><node pkg="a" type="b" name="c"/></group></launch>', encoding="utf-8")
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, own.output_dir)
+    NoeticBaselineRecorder(runtime).record(own)
+    assert not any("ROS_NAMESPACE" in c for c in runtime.commands)
+
+
+def test_roslaunch_is_not_prefixed_for_a_namespacing_include_or_a_namespace_argument(tmp_path):
+    plan = _noetic_plan(tmp_path, namespace="/linen_bot")
+    (plan.worktree / "package.xml").write_text("<package><name>fleet_bot</name></package>", encoding="utf-8")
+    (plan.worktree / "launch/robot.launch").write_text(
+        '<launch><include file="$(find fleet_bot)/launch/inner.launch"/></launch>', encoding="utf-8")
+    (plan.worktree / "launch/inner.launch").write_text(
+        '<launch><node pkg="a" type="b" name="c" ns="linen_bot"/></launch>', encoding="utf-8")
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, plan.output_dir)
+    NoeticBaselineRecorder(runtime).record(plan)
+    assert not any("ROS_NAMESPACE" in c for c in runtime.commands)
+
+    plain = _noetic_plan(tmp_path / "arg", namespace="/linen_bot", launch_args={"name": "linen_bot"})
+    runtime = RecordingRuntime()
+    _noetic_hook(runtime, plain.output_dir)
+    NoeticBaselineRecorder(runtime).record(plain)
+    assert not any("ROS_NAMESPACE" in c for c in runtime.commands)
+
+
+def test_jazzy_session_has_no_ros_namespace_and_probes_use_qualified_names(tmp_path):
+    plan = _jazzy_plan(tmp_path, WORLD_LAUNCH, namespace="/linen_bot", odometry_topic="odom")
+    runtime = RecordingRuntime()
+    _jazzy_hook(runtime, plan.output_dir)
+    JazzySimRunner(runtime).run(plan)
+    assert "ROS_NAMESPACE" not in runtime.sessions[0]["env"]
+    assert not any("ROS_NAMESPACE" in c for c in runtime.commands)
+    assert any("grep -q /linen_bot/navigate_to_pose" in c for c in runtime.commands)
+    probe = next(c for c in runtime.commands if "ros2_probe.py navigate" in c)
+    assert "--action /linen_bot/navigate_to_pose" in probe and "--odom /linen_bot/odom" in probe
+
+    bare = _jazzy_plan(tmp_path / "bare", WORLD_LAUNCH)
+    runtime = RecordingRuntime()
+    _jazzy_hook(runtime, bare.output_dir)
+    JazzySimRunner(runtime).run(bare)
+    probe = next(c for c in runtime.commands if "ros2_probe.py navigate" in c)
+    assert "--action" not in probe and probe.endswith("--odom /odom")
+    assert any("grep -q navigate_to_pose" in c for c in runtime.commands)
+
+
+# 8. a migrated robot_description is a string ------------------------------------------------------
+
+def test_command_params_and_str_params_get_type_str():
+    from doctor_ros.rules.launch_rules import convert_launch_xml
+
+    source = (
+        '<launch>\n'
+        '  <param name="robot_description" command="$(find xacro)/xacro $(find fleet_bot)/urdf/robot.xacro"/>\n'
+        '  <node pkg="robot_state_publisher" type="robot_state_publisher" name="rsp"/>\n'
+        '  <node pkg="a" type="b" name="c">\n'
+        '    <param name="label" value="7" type="str"/>\n'
+        '    <param name="gain" value="7"/>\n'
+        '    <param name="urdf" command="cat /tmp/x"/>\n'
+        '  </node>\n'
+        '</launch>\n'
+    )
+    result = convert_launch_xml(source, source_path="pkg/robot.launch", package_name="pkg")
+    text = result.content
+    assert '<param name="robot_description" value="$(command' in text
+    assert re.search(r'<param name="robot_description"[^>]*type="str"', text)
+    assert re.search(r'<param name="urdf"[^>]*type="str"', text)
+    assert re.search(r'<param name="label"[^>]*type="str"', text)
+    assert not re.search(r'<param name="gain"[^>]*type=', text)
