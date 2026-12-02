@@ -79,6 +79,7 @@ def _ported_config_names(texts: dict[str, str]) -> set[str]:
     A name counts as ported when the ROS 2 replacement is present in the
     migrated files and no ROS 1 use of it is left. Python gazebo_msgs uses
     always get their own mapping or TODO, so only C++ uses keep that TODO.
+    Gazebo names also need converted Gazebo output (ros_gz_sim launch or gz-sim plugins).
     """
     launch = "\n".join(text for path, text in texts.items() if path.endswith((".launch", ".launch.xml", ".launch.py")))
     yaml = "\n".join(text for path, text in texts.items() if path.endswith((".yaml", ".yml")))
@@ -96,9 +97,12 @@ def _ported_config_names(texts: dict[str, str]) -> set[str]:
         ported.update({"navfn", "global_planner"})
     if "ros_gz_sim" in launch and 'pkg="gazebo_ros"' not in launch:
         ported.add("gazebo_ros")
-    if "libgazebo_ros" not in sim and "libgazebo_ros" not in launch:
+    # Gazebo names count as ported only when converted Gazebo output exists in this run;
+    # a package that merely lists them keeps its TODO.
+    gz_converted = "ros_gz_sim" in launch or "gz-sim" in sim or "gz::sim" in sim
+    if gz_converted and "libgazebo_ros" not in sim and "libgazebo_ros" not in launch:
         ported.add("gazebo_plugins")
-    if "gazebo_msgs" not in cpp:
+    if gz_converted and "gazebo_msgs" not in cpp:
         ported.add("gazebo_msgs")
     return ported
 
