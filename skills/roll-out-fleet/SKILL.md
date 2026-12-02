@@ -4,7 +4,7 @@ description: "Plan and follow the on-site rollout that switches one robot at a t
 license: "Apache-2.0"
 metadata:
   author: "Doctor ROS contributors"
-  version: "1.2.2"
+  version: "1.2.3"
 ---
 
 # Roll out the fleet one robot at a time

@@ -81,7 +81,7 @@ def test_pyproject_lists_every_web_asset_and_keeps_dependencies():
     for name in WEB_NAMES:
         assert forced[f"src/doctor_ros/web/{name}"] == f"doctor_ros/web/{name}"
     assert metadata["project"]["dependencies"] == EXPECTED_DEPENDENCIES
-    assert __version__ == "1.2.2"
+    assert __version__ == "1.2.3"
 
 
 def test_hatch_configuration_covers_web_assets_without_a_build():
