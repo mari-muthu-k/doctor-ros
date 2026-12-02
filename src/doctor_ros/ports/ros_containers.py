@@ -16,8 +16,11 @@ import hashlib
 import json
 import shlex
 from pathlib import Path, PurePosixPath
-from typing import Any
+from importlib.resources import files
+from typing import Any, Mapping, Sequence
+from xml.sax.saxutils import quoteattr
 
+from doctor_ros.data.vendored_sources import VendoredPackage, overlay_destination
 from doctor_ros.domain.baseline import RosGraph, ScenarioSpec, goals_from_json
 from doctor_ros.domain.models import WorkspaceLayout
 from doctor_ros.domain.verification import Unavailable
@@ -30,6 +33,19 @@ from .ros import BaselineObservation, BaselinePlan, MigratedObservation, Verific
 NOETIC_SETUP = "source /opt/ros/noetic/setup.bash"
 JAZZY_SETUP = "source /opt/ros/jazzy/setup.bash"
 q = shlex.quote
+VENDOR_DIR = "/ws/vendor"
+CATKIN_SRC = "/ws/catkin_src"
+# Software rendering: the container has no GPU, so Gazebo Harmonic sensors render with Mesa llvmpipe
+# on a virtual display (``xvfb-run``).
+HEADLESS_RENDERING_ENV = {
+    "LIBGL_ALWAYS_SOFTWARE": "1",
+    "GALLIUM_DRIVER": "llvmpipe",
+    "MESA_GL_VERSION_OVERRIDE": "3.3",
+    "QT_QPA_PLATFORM": "offscreen",
+}
+XVFB = "xvfb-run -a "
+SENSOR_WAIT_SECONDS = 60
+SENSOR_TOPICS = "scan|lidar|laser"
 
 
 def _volume(layout: WorkspaceLayout, suffix: str) -> str:
@@ -65,6 +81,11 @@ def _missing_assets(workspace: Path, assets: dict[str, str | None], required: tu
         elif not (Path(workspace) / value).is_file():
             missing.append(f"{name}: {value}")
     return missing
+
+
+def _launch_args(arguments: Mapping[str, str]) -> str:
+    """`` key:=value`` words for roslaunch / ros2 launch, each shell-quoted."""
+    return "".join(f" {q(f'{key}:={value}')}" for key, value in arguments.items())
 
 
 def _goals_json(scenario: ScenarioSpec) -> str:
@@ -112,6 +133,31 @@ class _SessionAdapter:
     def _exec(self, session, log: _Log, command: str, *, detach: bool = False) -> ProcessResult:
         return log.record(command, session.exec(command, detach=detach, timeout=self.step_timeout))
 
+    def _clone_vendored(
+        self, session, log: _Log, output: Path, packages: Sequence[VendoredPackage], *, ros1: bool, dependency: str,
+    ) -> Unavailable | None:
+        """Clone each package at its pinned commit into /ws/vendor; Jazzy packages also get their overlay."""
+        data = files("doctor_ros").joinpath("data")
+        for package in packages:
+            branch, commit = (package.ros1_branch, package.ros1_commit) if ros1 else (package.branch, package.commit)
+            target = f"{VENDOR_DIR}/{package.name}"
+            steps = [
+                ("clone", f"mkdir -p {VENDOR_DIR} && git clone --quiet --no-checkout --branch {q(branch or '')} "
+                          f"{q(package.git_url)} {q(target)}"),
+                ("checkout", f"git -C {q(target)} checkout --quiet --detach {q(commit or '')}"),
+            ]
+            if not ros1 and package.overlay_files:
+                staged = Path(output) / "overlay" / package.name
+                for relative in package.overlay_files:
+                    destination = staged / Path(*overlay_destination(package, relative).split("/"))
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(data.joinpath(*relative.split("/")).read_bytes())
+                steps.append(("overlay", f"cp -a {q('/out/overlay/' + package.name)}/. {q(target)}/"))
+            for step, command in steps:
+                if not self._exec(session, log, command).succeeded:
+                    return Unavailable(dependency, f"vendored package {package.name} failed at {step}")
+        return None
+
 
 class NoeticBaselineRecorder(_SessionAdapter):
     """Record graph, bag and navigation outcomes from the original ROS 1 code."""
@@ -143,7 +189,19 @@ class NoeticBaselineRecorder(_SessionAdapter):
                                        log_text=log.text(output))
 
     def _record(self, session, plan: BaselinePlan, scenario: ScenarioSpec | None, log: _Log, output: Path) -> BaselineObservation:
-        built = self._exec(session, log, f"{NOETIC_SETUP} && cd /ws && rosdep install --from-paths src --ignore-src -y && catkin_make")
+        if plan.vendored:
+            failure = self._clone_vendored(session, log, output, plan.vendored, ros1=True, dependency="baseline")
+            if failure is not None:
+                return BaselineObservation(failure, failure, failure, log_text=log.text(output))
+            # /ws/src is read-only: build a source space that links the fleet and the cloned packages.
+            build = (
+                f"rm -rf {CATKIN_SRC} && mkdir -p {CATKIN_SRC} && ln -s /ws/src/* {CATKIN_SRC}/ && "
+                f"ln -s {VENDOR_DIR}/* {CATKIN_SRC}/ && "
+                f"rosdep install --from-paths catkin_src --ignore-src -y && catkin_make --source catkin_src"
+            )
+        else:
+            build = "rosdep install --from-paths src --ignore-src -y && catkin_make"
+        built = self._exec(session, log, f"{NOETIC_SETUP} && cd /ws && {build}")
         if not built.succeeded:
             failure = Unavailable("baseline", "the ROS 1 code at the baseline commit did not build (rosdep/catkin_make)")
             return BaselineObservation(failure, failure, failure, log_text=log.text(output))
@@ -153,14 +211,16 @@ class NoeticBaselineRecorder(_SessionAdapter):
         navigation: Any = Unavailable("baseline", "inputs.yaml has no scenario with navigation goals")
         gazebo_ready = False
         if scenario is not None and scenario.goals:
-            missing = _missing_assets(Path(plan.worktree), scenario.assets("classic"), ("world", "robot_model"))
+            required = scenario.required_assets("classic")
+            missing = _missing_assets(Path(plan.worktree), required, tuple(required))
             if missing:
                 navigation = Unavailable("asset", "missing scenario assets: " + "; ".join(missing))
             else:
                 gazebo_ready = self._start_gazebo(session, plan, scenario, log, ws)
                 if not gazebo_ready:
                     navigation = Unavailable("gazebo", "Gazebo Classic did not start headless in the Noetic container")
-        self._exec(session, log, f"{ws} && roslaunch {q(_repo_path(plan.launch or ''))} > /out/launch.log 2>&1", detach=True)
+        launch = f"roslaunch {q(_repo_path(plan.launch or ''))}{_launch_args(plan.launch_args)}"
+        self._exec(session, log, f"{ws} && {launch} > /out/launch.log 2>&1", detach=True)
         nodes = self._exec(session, log, f"{ws} && for i in $(seq 60); do rosnode list 2>/dev/null | grep -v '^/rosout$' | grep -q . && break; sleep 1; done; sleep 3; rosnode list")
         app_nodes = [line for line in nodes.stdout.splitlines() if line.strip() and line.strip() != "/rosout"]
         if not app_nodes:
@@ -183,6 +243,15 @@ class NoeticBaselineRecorder(_SessionAdapter):
             bag_path = output / "baseline.bag"
             bag = bag_path if played.succeeded and bag_path.is_file() else Unavailable(
                 "bag", "scripted inputs were not recorded to baseline.bag")
+        if gazebo_ready and scenario is not None and scenario.robot_spawns_itself:
+            # The robot launch started the cart and its own navigation: wait for its move_base.
+            waited = self._exec(
+                session, log,
+                f"{ws} && timeout 180 bash -c 'until rostopic list 2>/dev/null | grep -q /move_base/status; do sleep 2; done'",
+            )
+            if not waited.succeeded:
+                gazebo_ready = False
+                navigation = Unavailable("baseline", "the robot's own move_base did not start within 180 s")
         if gazebo_ready and scenario is not None:
             (output / "goals.json").write_text(_goals_json(scenario), encoding="utf-8")
             odom = q(plan.odometry_topic or "odom")
@@ -197,12 +266,20 @@ class NoeticBaselineRecorder(_SessionAdapter):
         return BaselineObservation(graph, bag, navigation, log_text=log.text(output))
 
     def _start_gazebo(self, session, plan: BaselinePlan, scenario: ScenarioSpec, log: _Log, ws: str) -> bool:
-        world = _repo_path(scenario.classic_world or "")
+        world_launch = scenario.world_launch_path("classic")
         self._exec(session, log, f"{ws} && rosparam set /use_sim_time true")
-        self._exec(session, log, f"{ws} && roslaunch gazebo_ros empty_world.launch world_name:={q(world)} gui:=false headless:=true > /out/gazebo.log 2>&1", detach=True)
+        if world_launch:
+            # The launch brings up the world and the map; the harness starts nothing else for them.
+            start = f"roslaunch {q(_repo_path(world_launch))}"
+        else:
+            world = _repo_path(scenario.classic_world or "")
+            start = f"roslaunch gazebo_ros empty_world.launch world_name:={q(world)} gui:=false headless:=true"
+        self._exec(session, log, f"{ws} && {start} > /out/gazebo.log 2>&1", detach=True)
         ready = self._exec(session, log, f"{ws} && timeout 120 bash -c 'until rosservice list 2>/dev/null | grep -q /gazebo/spawn_urdf_model; do sleep 2; done'")
         if not ready.succeeded:
             return False
+        if scenario.robot_spawns_itself:
+            return True
         model = _repo_path(scenario.robot_model or "")
         spawn = scenario.spawn
         position = " ".join(f"-{axis} {float(spawn.get(axis, 0.0))}" for axis in ("x", "y", "z"))
@@ -235,7 +312,9 @@ class JazzySimRunner(_SessionAdapter):
         mounts = _mounts(plan.workspace, plan.layout, output, ("build", "install", "log"), "verify")
         if plan.input_bag is not None:
             mounts.append(Mount(str(Path(plan.input_bag).resolve()), "/bags/input", "bind", readonly=True))
-        env = {"ROS_NAMESPACE": plan.namespace.strip("/")} if plan.namespace and plan.namespace.strip("/") else {}
+        env = dict(HEADLESS_RENDERING_ENV)
+        if plan.namespace and plan.namespace.strip("/"):
+            env["ROS_NAMESPACE"] = plan.namespace.strip("/")
         try:
             with self.runtime.start_session(plan.image, mounts, env) as session:
                 return self._run(session, plan, log, output)
@@ -245,7 +324,13 @@ class JazzySimRunner(_SessionAdapter):
             return MigratedObservation(failure, failure, failure, log_text=log.text(output))
 
     def _run(self, session, plan: VerificationPlan, log: _Log, output: Path) -> MigratedObservation:
-        built = self._exec(session, log, f"{JAZZY_SETUP} && cd /ws && rosdep install --from-paths src --ignore-src -y && colcon build")
+        paths = "src"
+        if plan.vendored:
+            failure = self._clone_vendored(session, log, output, plan.vendored, ros1=False, dependency="build")
+            if failure is not None:
+                return MigratedObservation(failure, failure, failure, log_text=log.text(output))
+            paths = "src vendor"
+        built = self._exec(session, log, f"{JAZZY_SETUP} && cd /ws && rosdep install --from-paths {paths} --ignore-src -y && colcon build")
         if not built.succeeded:
             failure = Unavailable("build", "the migrated workspace did not build in the jazzy-sim container")
             return MigratedObservation(failure, failure, failure, log_text=log.text(output))
@@ -255,18 +340,22 @@ class JazzySimRunner(_SessionAdapter):
         simulator_ready = False
         scenario = plan.scenario
         if scenario is not None and scenario.goals:
-            required = scenario.assets("harmonic")
-            required_names = ("world", "robot_model") + (("map",) if scenario.map else ())
-            missing = _missing_assets(Path(plan.workspace), required, required_names)
+            required = scenario.required_assets("harmonic")
+            missing = _missing_assets(Path(plan.workspace), required, tuple(required))
             if missing:
                 navigation = Unavailable("asset", "missing scenario assets: " + "; ".join(missing))
             else:
                 assets = tuple(value for value in required.values() if value)
                 navigation, simulator_ready = self._start_simulation(session, plan, scenario, log, ws)
-        wrapper = (
-            '<launch>\n  <set_parameter name="use_sim_time" value="true"/>\n'
-            f'  <include file="{_repo_path(plan.launch or "")}"/>\n</launch>\n'
-        )
+        include = f'  <include file={quoteattr(_repo_path(plan.launch or ""))}'
+        if plan.launch_args:
+            arguments = "".join(
+                f"\n    <arg name={quoteattr(key)} value={quoteattr(value)}/>" for key, value in plan.launch_args.items()
+            )
+            include += f">{arguments}\n  </include>"
+        else:
+            include += "/>"
+        wrapper = f'<launch>\n  <set_parameter name="use_sim_time" value="true"/>\n{include}\n</launch>\n'
         (output / "verify.launch.xml").write_text(wrapper, encoding="utf-8")
         self._exec(session, log, f"{ws} && ros2 launch /out/verify.launch.xml > /out/launch.log 2>&1", detach=True)
         nodes = self._exec(session, log, f"{ws} && for i in $(seq 30); do ros2 node list 2>/dev/null | grep -v doctor_ros_probe | grep -q . && break; sleep 1; done; sleep 3; ros2 node list")
@@ -291,6 +380,16 @@ class JazzySimRunner(_SessionAdapter):
             bag_path = output / "output"
             output_bag = bag_path if played.succeeded and bag_path.is_dir() else Unavailable(
                 "bag", "replayed outputs were not recorded")
+        if simulator_ready and scenario is not None and scenario.robot_spawns_itself:
+            # The robot launch spawned the cart and started its own navigation: wait for it.
+            waited = self._exec(session, log, f"{ws} && timeout 180 bash -c 'until ros2 action list 2>/dev/null | grep -q navigate_to_pose; do sleep 2; done'")
+            if not waited.succeeded:
+                simulator_ready = False
+                navigation = Unavailable("nav2", "the robot's own navigate_to_pose did not appear within 180 s")
+            else:
+                sensor = self._sensor_check(session, log, ws)
+                if sensor is not None:
+                    simulator_ready, navigation = False, sensor
         if simulator_ready and scenario is not None:
             (output / "goals.json").write_text(_goals_json(scenario), encoding="utf-8")
             odom = q(plan.odometry_topic or "odom")
@@ -304,23 +403,47 @@ class JazzySimRunner(_SessionAdapter):
                 navigation = Unavailable("nav2", "the ROS 2 navigation probe did not record outcomes")
         return MigratedObservation(graph, output_bag, navigation, assets, log.text(output))
 
+    def _sensor_check(self, session, log: _Log, ws: str) -> Unavailable | None:
+        """A lidar that cannot render never publishes: give a bounded wait and an UNRESOLVED reason."""
+        ready = self._exec(
+            session, log,
+            f"{ws} && timeout {SENSOR_WAIT_SECONDS} bash -c "
+            f"'until gz topic -l 2>/dev/null | grep -Eqi \"{SENSOR_TOPICS}\"; do sleep 2; done'",
+        )
+        if ready.succeeded:
+            return None
+        return Unavailable(
+            "gazebo",
+            f"the Gazebo lidar sensor did not start within {SENSOR_WAIT_SECONDS} s (headless rendering failed); see gz.log",
+        )
+
     def _start_simulation(self, session, plan: VerificationPlan, scenario: ScenarioSpec, log: _Log, ws: str) -> tuple[Any, bool]:
-        world = _repo_path(scenario.harmonic_world or "")
-        self._exec(session, log, f"{ws} && gz sim -s -r {q(world)} > /out/gz.log 2>&1", detach=True)
+        world_launch = scenario.world_launch_path("harmonic")
+        if world_launch:
+            # The launch brings up the world and the map (and its own simulator, bridge and map server).
+            start = f"{XVFB}ros2 launch {q(_repo_path(world_launch))}"
+        else:
+            start = f"{XVFB}gz sim -s -r {q(_repo_path(scenario.harmonic_world or ''))}"
+        self._exec(session, log, f"{ws} && {start} > /out/gz.log 2>&1", detach=True)
         running = self._exec(session, log, "sleep 5; pgrep -f 'gz sim'")
         if not running.succeeded:
-            return Unavailable("gazebo", "headless Gazebo Harmonic (gz sim -s) did not start"), False
+            return Unavailable("gazebo", "headless Gazebo Harmonic (gz sim -s) did not start; see gz.log"), False
         self._exec(session, log, f"{ws} && ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock > /out/bridge.log 2>&1", detach=True)
+        if scenario.robot_spawns_itself:
+            return Unavailable("nav2", "navigation has not run yet"), True
         model = _repo_path(scenario.robot_model or "")
         spawn = scenario.spawn
         position = " ".join(f"-{axis} {float(spawn.get(axis, 0.0))}" for axis in ("x", "y", "z"))
         spawned = self._exec(
             session, log,
             f"{ws} && xacro {q(model)} > /out/robot.urdf && "
-            f"ros2 run ros_gz_sim create -file /out/robot.urdf -name {q(plan.robot_id)} {position}",
+            f"timeout 120 ros2 run ros_gz_sim create -file /out/robot.urdf -name {q(plan.robot_id)} {position}",
         )
         if not spawned.succeeded:
             return Unavailable("gazebo", "the robot model could not be spawned in Gazebo Harmonic"), False
+        sensor = self._sensor_check(session, log, ws)
+        if sensor is not None:
+            return sensor, False
         if scenario.map:
             nav2 = f"ros2 launch nav2_bringup bringup_launch.py use_sim_time:=True map:={q(_repo_path(scenario.map))}"
         else:

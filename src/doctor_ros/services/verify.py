@@ -53,7 +53,7 @@ from doctor_ros.verification.verdicts import (
 )
 
 from .baseline import BaselineService, baseline_dir, default_runtime, fleet_interface_from_dict
-from .build import WorkspaceLayoutDetector
+from .build import BuildService, WorkspaceLayoutDetector
 from .images import DEFAULT_JAZZY_SIM_IMAGE, ImagePreparer, jazzy_sim_preparer
 from .staging import StageCommitter
 
@@ -378,6 +378,8 @@ class VerifyService:
                     scenario=scenario,
                     odometry_topic=spec.odometry_topic,
                     layout=layout,
+                    launch_args=spec.launch_args_ros2,
+                    vendored=BuildService._vendored_dependencies(Path(self.git.root)),
                 )
                 observation = runner.run(plan)
             log_text = observation.log_text

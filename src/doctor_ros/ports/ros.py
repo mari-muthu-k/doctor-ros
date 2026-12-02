@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence, TypeVar, Union
 
+from doctor_ros.data.vendored_sources import VendoredPackage
 from doctor_ros.domain.baseline import GoalOutcome, InputsSpec, MessageSample, RosGraph, ScenarioSpec
 from doctor_ros.domain.models import WorkspaceLayout
 from doctor_ros.domain.verification import Unavailable
@@ -34,6 +35,8 @@ class BaselinePlan:
     record_topics: tuple[str, ...] = ()
     odometry_topic: str | None = None
     layout: WorkspaceLayout | None = None
+    launch_args: Mapping[str, str] = field(default_factory=dict)
+    vendored: tuple[VendoredPackage, ...] = ()   # packages cloned from their ROS 1 source
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,8 @@ class VerificationPlan:
     scenario: ScenarioSpec | None = None
     odometry_topic: str | None = None
     layout: WorkspaceLayout | None = None
+    launch_args: Mapping[str, str] = field(default_factory=dict)
+    vendored: tuple[VendoredPackage, ...] = ()   # packages cloned and overlaid like build does
 
 
 @dataclass(frozen=True)

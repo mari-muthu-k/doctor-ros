@@ -41,7 +41,10 @@ from doctor_ros.ports.process import ProcessRunner
 from doctor_ros.ports.ros import BaselineObservation, BaselinePlan, BaselineRecorder
 from doctor_ros.verification import topics_draft
 
-from .build import WorkspaceLayoutDetector
+from doctor_ros.data.vendored_sources import ros1_vendored
+
+from .build import BuildService, WorkspaceLayoutDetector
+from .compose_robots import ComposeLaunch, ComposeRobotReader
 from .images import DEFAULT_NOETIC_IMAGE, ImagePreparer, noetic_preparer
 
 BASELINE_ROOT = "migration/baseline"
@@ -166,7 +169,8 @@ class BaselineService:
                     "topics_invalid", "the existing topics.yaml could not be parsed; it was left unchanged.",
                     path=f"{directory}/topics.yaml", cause=str(exc),
                 ))
-        preliminary = topics_draft.draft(robot, changes=changes, analysis=analysis)
+        compose = self._compose_launches(analysis)
+        preliminary = topics_draft.draft(robot, changes=changes, analysis=analysis, compose_launches=compose)
         if existing is not None:
             try:
                 preliminary = TopicsSpec.from_dict(topics_draft.merge(existing, preliminary.to_dict()))
@@ -175,7 +179,7 @@ class BaselineService:
 
         observation = self._observe(context, robot, preliminary, inputs, import_bag, runtime_name, diagnostics)
         artifacts = self._write(directory, context, robot, observation, import_bag, existing, changes, analysis,
-                                diagnostics, unavailable, inputs_text is not None)
+                                diagnostics, unavailable, inputs_text is not None, compose)
         topics_text = self.filesystem.read_text(f"{directory}/topics.yaml")
         manifest = BaselineManifest.from_yaml(self.filesystem.read_text(f"{directory}/baseline.yaml"))
         try:
@@ -183,6 +187,20 @@ class BaselineService:
         except Exception:
             topics = preliminary
         return BaselineRecordResult(robot.robot_id, manifest, topics, tuple(artifacts), tuple(diagnostics), tuple(unavailable))
+
+    def _compose_launches(self, analysis: Mapping[str, Any] | None) -> tuple[ComposeLaunch, ...]:
+        """Launch commands of the compose files in the analysis inventory (ROS 1 or already migrated)."""
+        launches: list[ComposeLaunch] = []
+        inventory = analysis.get("inventory", ()) if isinstance(analysis, Mapping) else ()
+        for item in inventory:
+            if not isinstance(item, Mapping) or item.get("category") != "compose" or not item.get("path"):
+                continue
+            try:
+                data = load_yaml(self.filesystem.read_text(str(item["path"])))
+                launches.extend(ComposeRobotReader(accept_ros2=True).read(data, str(item["path"])))
+            except Exception:
+                continue  # an unreadable compose file only loses the shortcut; the fallback still applies
+        return tuple(launches)
 
     def _observe(
         self,
@@ -232,6 +250,8 @@ class BaselineService:
                     record_topics=tuple(item.ros1_name for item in spec.topic_mappings()),
                     odometry_topic=spec.odometry_topic,
                     layout=layout,
+                    launch_args=spec.launch_args_ros1,
+                    vendored=ros1_vendored(BuildService._vendored_dependencies(fleet_dir)),
                 )
                 try:
                     observation = self._recorder(runtime).record(plan)
@@ -266,6 +286,7 @@ class BaselineService:
         diagnostics: list[Diagnostic],
         unavailable: list[Unavailable],
         has_inputs: bool,
+        compose_launches: tuple[ComposeLaunch, ...] = (),
     ) -> list[str]:
         observation, outputs = observed
         artifacts: list[str] = []
@@ -308,7 +329,9 @@ class BaselineService:
         self.filesystem.write_text_atomic(log_path, observation.log_text or "no recorder output\n")
         artifacts.append(log_path)
 
-        generated = topics_draft.draft(robot, changes=changes, ros1_graph=graph, analysis=analysis).to_dict()
+        generated = topics_draft.draft(
+            robot, changes=changes, ros1_graph=graph, analysis=analysis, compose_launches=compose_launches,
+        ).to_dict()
         merged = topics_draft.merge(existing, generated) if existing is not None else generated
         try:
             topics_text = TopicsSpec.from_dict(merged).to_yaml()

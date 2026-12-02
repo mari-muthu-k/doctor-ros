@@ -8,6 +8,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # resolve dependencies to apt packages.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        python3-pip \
         python3-rosdep \
         python3-catkin-tools \
         ros-noetic-gazebo-ros-pkgs \
