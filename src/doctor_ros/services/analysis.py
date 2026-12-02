@@ -41,6 +41,7 @@ from .rospy_calls import (
     qos_keys,
     scope_names,
     topic_template,
+    discovered_topic_template,
 )
 from .setup import SetupService
 from .staging import StageCommitter, StageContextError, StageContextLoader
@@ -429,6 +430,8 @@ class AnalysisService:
                     type_parameter = ROSPY_SIGNATURES[call_type][0][1]
                     message_type = _expr_name(bound.get(type_parameter))
                     template = None if name else topic_template(bound.get(name_parameter(call_type)), scope_names(node, parents))
+                    if template is None and not name:
+                        template = discovered_topic_template(bound.get(name_parameter(call_type)), node, parents)
                     if template is not None:
                         text, variables = template
                         if text not in state.templates:

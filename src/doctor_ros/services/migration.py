@@ -57,6 +57,52 @@ def _normal_path(path: Path | str) -> str:
     return str(path).replace("\\", "/")
 
 
+_DEPENDENCY_RENAME_RULE_IDS = frozenset({
+    "metadata.dependency_rename.package_xml",
+    "metadata.dependency_rename.cmake_find_package",
+})
+# ROS 2 packages that converted launch and Python files use but ROS 1 manifests never listed.
+# Every name is a rosdep key on Jazzy (see data/jazzy-snapshot.json).
+_RUNTIME_PACKAGES = frozenset({
+    "action_msgs", "ament_index_python", "geometry_msgs", "nav2_amcl", "nav2_bringup",
+    "nav2_lifecycle_manager", "nav2_map_server", "nav2_msgs", "nav_msgs", "rclpy",
+    "robot_state_publisher", "ros_gz_bridge", "ros_gz_sim", "sensor_msgs", "std_msgs",
+    "std_srvs", "tf2_ros", "xacro",
+})
+_SIM_SUFFIXES = (".urdf", ".xacro", ".sdf", ".world")
+_CPP_SUFFIXES = (".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp")
+
+
+def _ported_config_names(texts: dict[str, str]) -> set[str]:
+    """ROS 1 Config_Rename names whose config a converter ported in this run.
+
+    A name counts as ported when the ROS 2 replacement is present in the
+    migrated files and no ROS 1 use of it is left. Python gazebo_msgs uses
+    always get their own mapping or TODO, so only C++ uses keep that TODO.
+    """
+    launch = "\n".join(text for path, text in texts.items() if path.endswith((".launch", ".launch.xml", ".launch.py")))
+    yaml = "\n".join(text for path, text in texts.items() if path.endswith((".yaml", ".yml")))
+    sim = "\n".join(text for path, text in texts.items() if path.endswith(_SIM_SUFFIXES))
+    cpp = "\n".join(text for path, text in texts.items() if path.endswith(_CPP_SUFFIXES))
+    old_move_base = re.search(r'pkg="move_base"', launch) is not None
+    ported: set[str] = set()
+    if 'pkg="nav2_amcl"' in launch and 'pkg="amcl"' not in launch:
+        ported.add("amcl")
+    if "nav2_bringup" in launch and not old_move_base:
+        ported.add("move_base")
+    if "dwb_core::DWBLocalPlanner" in yaml and not old_move_base:
+        ported.update({"dwa_local_planner", "base_local_planner"})
+    if "nav2_navfn_planner::NavfnPlanner" in yaml and not old_move_base:
+        ported.update({"navfn", "global_planner"})
+    if "ros_gz_sim" in launch and 'pkg="gazebo_ros"' not in launch:
+        ported.add("gazebo_ros")
+    if "libgazebo_ros" not in sim and "libgazebo_ros" not in launch:
+        ported.add("gazebo_plugins")
+    if "gazebo_msgs" not in cpp:
+        ported.add("gazebo_msgs")
+    return ported
+
+
 class MigrationService:
     """Apply the allow-listed rules and commit one deterministic stage result.
 
@@ -135,6 +181,60 @@ class MigrationService:
             for path in self.filesystem.walk(".")
             if self._is_input(path)
         ))
+
+    def _add_runtime_dependencies(self, paths: Iterable[str]) -> list[str]:
+        """Add ``exec_depend`` for ROS 2 packages the converted files reference at run time.
+
+        Launch files name packages in ``pkg=`` and ``find-pkg-share``, Python files import
+        them. Returns the package.xml paths that changed.
+        """
+        texts = self._final_texts(paths)
+        manifests = {
+            PurePosixPath(path).parent.as_posix(): path
+            for path in texts
+            if PurePosixPath(path).name.lower() == "package.xml" and "<build_type>ament_" in texts[path]
+        }
+        references: dict[str, set[str]] = {path: set() for path in manifests.values()}
+        for path, text in texts.items():
+            if not path.endswith((".launch.xml", ".launch.py", ".py", ".xacro", ".urdf")):
+                continue
+            owner = max(
+                (root for root in manifests if root == "." or path.startswith(f"{root}/")),
+                key=lambda root: len(PurePosixPath(root).parts) if root != "." else 0,
+                default=None,
+            )
+            if owner is None:
+                continue
+            found = references[manifests[owner]]
+            if path.endswith(".py") and not path.endswith(".launch.py"):
+                found.update(re.findall(r"(?m)^\s*(?:from|import)\s+([A-Za-z_]\w*)", text))
+            else:
+                found.update(re.findall(r'\bpkg="([A-Za-z_]\w*)"', text))
+                found.update(re.findall(r"\$\(find-pkg-(?:share|prefix)\s+([A-Za-z_]\w*)\)", text))
+        changed: list[str] = []
+        for manifest, used in references.items():
+            text = texts[manifest]
+            name = manifest_package_name(text, PurePosixPath(manifest).parent.name)
+            declared = set(re.findall(r"<(?:build_depend|build_export_depend|exec_depend|depend|test_depend|buildtool_depend)>\s*([^<\s]+)\s*<", text))
+            missing = sorted((used & _RUNTIME_PACKAGES) - declared - {name})
+            if not missing or "</package>" not in text:
+                continue
+            lines = "".join(f"  <exec_depend>{item}</exec_depend>\n" for item in missing)
+            anchor = text.find("<export>")
+            anchor = text.rfind("\n", 0, anchor) + 1 if anchor >= 0 else text.rfind("</package>")
+            self.filesystem.write_text_atomic(manifest, text[:anchor] + lines + text[anchor:])
+            changed.append(manifest)
+        return changed
+
+    def _final_texts(self, paths: Iterable[str]) -> dict[str, str]:
+        texts: dict[str, str] = {}
+        for path in paths:
+            try:
+                if self.filesystem.exists(path):
+                    texts[path] = self.filesystem.read_text(path)
+            except Exception:
+                continue
+        return texts
 
     def _engine_handles(self, path: str) -> bool:
         handles = getattr(self.rule_engine, "handles", None)
@@ -510,6 +610,38 @@ class MigrationService:
                     path="fleet.repos", cause=str(exc),
                 ))
                 outcome = "failure"
+
+        final_paths = (set(paths) - set(renames)) | source_paths
+        try:
+            for manifest in self._add_runtime_dependencies(final_paths):
+                source_paths.add(manifest)
+                changes.append(MigrationChange(
+                    "metadata.runtime_dependencies", manifest, manifest, "changed", None, effective_robot_id,
+                ))
+        except Exception as exc:
+            diagnostics.append(self._diagnostic(
+                "runtime_dependencies_failed", "runtime dependencies could not be added to package.xml.",
+                cause=str(exc),
+            ))
+
+        # A generic "port its config manually" dependency TODO is dropped once a
+        # dedicated converter in this run ported that config and no ROS 1 use is left.
+        ported = _ported_config_names(self._final_texts(final_paths))
+        dropped = [
+            item for item in todos
+            if item.rule_id in _DEPENDENCY_RENAME_RULE_IDS and item.ros1_name in ported
+        ]
+        if dropped:
+            todos = [item for item in todos if item not in dropped]
+            dropped_keys = {(item.rule_id, item.source_path, item.reason) for item in dropped}
+            changes = [
+                item for item in changes
+                if not (item.status == "todo" and (item.rule_id, item.source_path, item.reason) in dropped_keys)
+            ]
+            applications = [
+                item for item in applications
+                if not (item.get("status") == "todo" and (item.get("rule_id"), item.get("source_path"), item.get("reason")) in dropped_keys)
+            ]
 
         # A file whose rules report TODOs again already counts them; other open markers are added.
         reported_paths = {item.source_path for item in todos}

@@ -215,7 +215,7 @@ def test_rate_is_driven_by_node_clock():
 
 def test_shutdown_calls():
     output = _migrate("rospy.init_node('n')\nrospy.on_shutdown(lambda: None)\nrospy.signal_shutdown('x')\nwhile not rospy.is_shutdown():\n    pass\n")
-    assert "rclpy.on_shutdown(lambda: None)" in output
+    assert "rclpy.get_default_context().on_shutdown(lambda: None)" in output
     assert "rclpy.try_shutdown()" in output
     assert "while rclpy.ok():" in output
 

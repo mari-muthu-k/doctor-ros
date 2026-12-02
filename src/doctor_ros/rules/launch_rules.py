@@ -21,6 +21,7 @@ import yaml
 from doctor_ros.domain.models import MigrationChange, TodoMarker
 
 from .engine import RuleSpec, StructuredRuleResult
+from .gazebo_rules import GZ_TOPIC_PREFIX_ARG
 from .nav2_params import build_nav2_params, flatten_yaml
 
 LAUNCH_RULE_ID = "launch.ros2_xml"
@@ -171,6 +172,8 @@ class _Converter:
         self.extra_files: dict[str, str] = {}
         self.extra_changes: list[MigrationChange] = []
         self.arg_names: set[str] = set()
+        # ROS namespaces of the scope being converted (group ns and node ns values).
+        self.scope_namespaces: list[str] = []
         self.needs_sim_time_arg = False
         self.move_base_count = 0
         self.source_text = ""
@@ -238,6 +241,16 @@ class _Converter:
         text = _collapse(command)
         text = re.sub(r"\$\(find\s+xacro\)/xacro\b", "xacro", text)
         text = self.subst(text)
+        namespace = "/".join(item.strip("/") for item in self.scope_namespaces if item.strip("/"))
+        if (
+            namespace
+            and self.ctx is not None
+            and f"{GZ_TOPIC_PREFIX_ARG}:=" not in text
+            and any(name.endswith(".xacro") and name in text for name in self.ctx.bridge_files)
+        ):
+            # The converted xacro takes its Gazebo plugin topic prefix from the robot namespace,
+            # matching the namespaced bridge of this robot.
+            text += f" {GZ_TOPIC_PREFIX_ARG}:=/{namespace}"
         if '"' in text:
             self.unsupported("command attribute contains a double quote")
         return f'$(command "{text}")'
@@ -390,6 +403,14 @@ class _Converter:
     # --- containers -----------------------------------------------------
     def convert_children(self, parent: ET.Element, out: ET.Element, namespaces: list[str]) -> None:
         """Convert the children of a launch or group element into ``out``."""
+        outer_namespaces = self.scope_namespaces
+        self.scope_namespaces = list(namespaces)
+        try:
+            self._convert_children(parent, out, namespaces)
+        finally:
+            self.scope_namespaces = outer_namespaces
+
+    def _convert_children(self, parent: ET.Element, out: ET.Element, namespaces: list[str]) -> None:
         pending_description: list[tuple[str, ET.Element]] = []
         for child in list(parent):
             if not _is_element(child):
@@ -516,7 +537,13 @@ class _Converter:
         if key == ("move_base", "move_base"):
             return self.convert_move_base(element, namespaces)
         node = ET.Element("node", self.node_attributes(element, pkg, executable))
-        self.convert_node_children(element, node)
+        outer_namespaces = self.scope_namespaces
+        if element.attrib.get("ns"):
+            self.scope_namespaces = [*outer_namespaces, self.subst(element.attrib["ns"])]
+        try:
+            self.convert_node_children(element, node)
+        finally:
+            self.scope_namespaces = outer_namespaces
         return [node]
 
     def convert_spawn(self, element: ET.Element) -> list[ET.Element]:
@@ -576,6 +603,8 @@ class _Converter:
                     attributes[key] = spawn_attributes[key]
             bridge = ET.Element("node", attributes)
             bridge.append(ET.Element("param", {"name": "config_file", "value": self.params_file_reference(config)}))
+            # Relative gz topics in the YAML resolve in this node's namespace (the robot's).
+            bridge.append(ET.Element("param", {"name": "expand_gz_topic_names", "value": "true"}))
             nodes.append(bridge)
         return nodes
 

@@ -102,6 +102,32 @@ def scope_names(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> set[str]:
     return names
 
 
+_DISCOVERY_CALLS = {"get_published_topics", "get_topic_names_and_types"}
+
+
+def discovered_topic_template(node: ast.AST | None, call: ast.AST, parents: dict[ast.AST, ast.AST]) -> tuple[str, list[str]] | None:
+    """Template for a topic name taken from a runtime topic-discovery loop.
+
+    ``for topic, _ in rospy.get_published_topics(): ... Subscriber(topic, ...)``
+    names every matching topic at run time, so the bare loop variable is a
+    template (``{topic}``) rather than an unresolved name.
+    """
+    if not isinstance(node, ast.Name):
+        return None
+    current: ast.AST | None = call
+    while current is not None:
+        if isinstance(current, (ast.For, ast.AsyncFor)) and node.id in _target_names(current.target):
+            iterator = current.iter
+            if isinstance(iterator, ast.Call):
+                function = iterator.func
+                function_name = function.attr if isinstance(function, ast.Attribute) else getattr(function, "id", "")
+                if function_name in _DISCOVERY_CALLS:
+                    return "{" + node.id + "}", [node.id]
+            return None
+        current = parents.get(current)
+    return None
+
+
 def _template_from_parts(parts: list[str | tuple[str]], scope: set[str]) -> tuple[str, list[str]] | None:
     text: list[str] = []
     variables: list[str] = []

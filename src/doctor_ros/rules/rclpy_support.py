@@ -82,6 +82,41 @@ def _doctor_ros_is_zero(value):
     return _doctor_ros_to_sec(value) == 0''',
 )
 
+_DICT_PARAMETER = Piece(
+    "dict_parameter",
+    ("_doctor_ros_dict_parameter",),
+    (),
+    (),
+    '''def _doctor_ros_dict_parameter(node, name, default):
+    """ROS 1 dict parameter: the nested ``<name>.<key>`` parameters, merged over ``default``.
+
+    ROS 2 has no dict parameter type; a launch file passes a mapping as nested
+    parameters. Each key given at launch is declared and read. rclpy keeps the
+    launch values in Node._parameter_overrides; it has no public getter.
+    """
+    prefix = name + "."
+    values = dict(default)
+    for key in sorted(getattr(node, "_parameter_overrides", {})):
+        if key.startswith(prefix):
+            if node.has_parameter(key):
+                values[key[len(prefix):]] = node.get_parameter(key).value
+            else:
+                values[key[len(prefix):]] = node.declare_parameter(key).value
+    return values''',
+)
+
+_MESSAGE = Piece(
+    "message",
+    ("_doctor_ros_message",),
+    (),
+    (),
+    '''def _doctor_ros_message(msg_type, *args):
+    """ROS 1 publish(*args): a message instance is used as is, other values fill the fields in order."""
+    if len(args) == 1 and isinstance(args[0], msg_type):
+        return args[0]
+    return msg_type(**dict(zip(msg_type.get_fields_and_field_types(), args)))''',
+)
+
 _RATE = Piece(
     "rate",
     ("_DoctorRosRate",),
@@ -286,7 +321,7 @@ _MOVE_BASE = Piece(
 
 PIECES: dict[str, Piece] = {
     piece.name: piece
-    for piece in (_SECONDS, _SPIN, _TOSEC, _RATE, _WAIT_MESSAGE, _WAIT_SERVICE, _CALL, _MOVE_BASE)
+    for piece in (_SECONDS, _SPIN, _TOSEC, _DICT_PARAMETER, _MESSAGE, _RATE, _WAIT_MESSAGE, _WAIT_SERVICE, _CALL, _MOVE_BASE)
 }
 
 

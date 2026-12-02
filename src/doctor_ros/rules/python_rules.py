@@ -13,6 +13,7 @@ import io
 import re
 import tokenize
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Iterable, Sequence
 
 from doctor_ros.domain.models import MigrationChange, SourceLocation, TodoMarker
@@ -284,8 +285,10 @@ class PythonAstMigration:
         goal_names = _assigned_names(tree, {"MoveBaseGoal", "move_base_msgs.msg.MoveBaseGoal"})
         tf_listener_targets = _assigned_names(tree, {"tf.TransformListener"})
         publisher_targets = _assigned_names(tree, {"rospy.Publisher"})
+        publisher_types = _publisher_types(tree)
         response_names = _service_helper_imports(tree)
         node_name = _init_node_name(tree)
+        rospkg_paths = _rospkg_get_path_calls(tree)
         node_name_expression = _node_name_expression(tree)
         edits: list[_Edit] = []
         todos: list[_Todo] = []
@@ -355,6 +358,11 @@ class PythonAstMigration:
                             ctx.assumed.add("from rclpy.node import Node")
                     elif alias.name == "tf":
                         edits.append(self._edit_node(node, source_path, offsets, "import tf2_ros", "python.tf.usage", robot_id))
+                    elif alias.name == "rospkg" and len(node.names) == 1 and rospkg_paths is not None:
+                        edits.append(self._edit_node(node, source_path, offsets, "from ament_index_python.packages import get_package_share_directory", "python.rospkg.get_path", robot_id))
+                        ctx.assumed.add("from ament_index_python.packages import get_package_share_directory")
+                        for call in rospkg_paths:
+                            edits.append(self._edit_node(call, source_path, offsets, f"get_package_share_directory({_ref(call.args[0])})", "python.rospkg.get_path", robot_id))
                     elif alias.name == "actionlib":
                         if _has_action_client(tree):
                             edits.append(self._edit_node(node, source_path, offsets, "from rclpy.action import ActionClient", "python.actionlib.move_base", robot_id))
@@ -398,6 +406,15 @@ class PythonAstMigration:
                 continue
             name = _dotted_name(node.func)
             if name in _NODE_API_CALLS and not module_node_available and _receiver(node, parents) == "node":
+                if name in _LOG_LEVELS:
+                    # No node in scope: a named rclpy logger logs the same way.
+                    replacement = self._log_replacement(node, name, source, parents)
+                    if replacement is not None:
+                        logger_name = node_name if isinstance(node_name, str) and node_name else PurePosixPath(source_path).stem
+                        replacement = replacement.replace("node.get_logger()", f"_doctor_ros_get_logger({logger_name!r})", 1)
+                        ctx.imports.append("from rclpy.logging import get_logger as _doctor_ros_get_logger")
+                        edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.logging", robot_id))
+                        continue
                 todos.append(_Todo(node, _NODE_API_RULES.get(name, "python.rospy.logging"), f"`{name}` is outside a Node method and no rclpy node is in scope; create one with rclpy.create_node(...) or move it into a Node subclass"))
                 continue
             if self._extended_call(ctx, node, name, edits, todos, source_path, robot_id):
@@ -407,6 +424,8 @@ class PythonAstMigration:
                 if replacement is None:
                     todos.append(_Todo(node, "python.rospy.parameter", reason or "parameter name or default is dynamic; no declaration was inferred"))
                 else:
+                    if replacement.startswith("_doctor_ros_dict_parameter("):
+                        ctx.pieces.add("dict_parameter")
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.parameter", robot_id))
             elif name in _LOG_LEVELS:
                 replacement = self._log_replacement(node, name, source, parents)
@@ -494,8 +513,20 @@ class PythonAstMigration:
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.tf.usage", robot_id))
             elif isinstance(node.func, ast.Attribute) and _attribute_base(node.func) in tf_listener_targets:
                 todos.append(_Todo(node, "python.tf.usage", f"tf listener `{node.func.attr}` has no tf2_ros listener equivalent; query the listener's buffer (e.g. buffer.lookup_transform(target, source, rclpy.time.Time()))"))
-            elif isinstance(node.func, ast.Attribute) and node.func.attr == "publish" and _attribute_base(node.func) in publisher_targets and len(node.args) == 1 and _is_string_expression(node.args[0]):
-                todos.append(_Todo(node, "python.rospy.publisher", "rclpy publishers require a message instance, not a plain string (e.g. String(data=...))"))
+            elif isinstance(node.func, ast.Attribute) and node.func.attr == "publish" and _attribute_base(node.func) in publisher_targets and node.args:
+                message_type = publisher_types.get(_attribute_base(node.func) or "")
+                if node.keywords or any(isinstance(arg, ast.Starred) for arg in node.args) or message_type is None:
+                    if len(node.args) == 1 and _is_string_expression(node.args[0]):
+                        todos.append(_Todo(node, "python.rospy.publisher", "rclpy publishers require a message instance, not a plain string (e.g. String(data=...))"))
+                    continue
+                argument = node.args[0]
+                if len(node.args) == 1 and _is_message_of(argument, message_type, _enclosing_function(node, parents) or tree):
+                    continue  # already a message of the publisher's type
+                # rospy builds the message from non-message arguments (publish(True) is Bool(data=True)).
+                ctx.pieces.add("message")
+                values = ", ".join(_ref(arg) for arg in node.args)
+                replacement = f"{_ref(node.func)}(_doctor_ros_message({message_type}, {values}))"
+                edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.publisher", robot_id))
             elif name in response_names:
                 todos.append(_Todo(node, "python.rospy.service", f"`{name}(...)` does not exist in ROS 2; populate the response argument passed to the callback instead"))
             elif name == "tf.transformations":
@@ -670,6 +701,9 @@ class PythonAstMigration:
             if name in init_declared:
                 return f"self.get_parameter({name!r}).value", None
             return None, f"parameter `{name}` is read outside __init__; declare it once in __init__ (declare_parameter raises if called again)"
+        if len(node.args) == 2 and isinstance(node.args[1], (ast.Dict, ast.DictComp)):
+            # declare_parameter raises on a dict; ROS 2 passes a mapping as nested <name>.<key> parameters.
+            return f"_doctor_ros_dict_parameter({receiver}, {name!r}, {_ref(node.args[1])})", None
         default = _ref(node.args[1]) if len(node.args) == 2 else None
         expression = f"{receiver}.declare_parameter({name!r}"
         if default is not None:
@@ -848,7 +882,8 @@ class PythonAstMigration:
         if name == "rospy.on_shutdown":
             if len(node.args) != 1 or node.keywords:
                 return unsupported("`rospy.on_shutdown` needs exactly one callback", "python.rospy.lifecycle")
-            add(node, f"rclpy.on_shutdown({_ref(node.args[0])})", "python.rospy.lifecycle")
+            # rclpy has no module-level on_shutdown; the default context runs the callback.
+            add(node, f"rclpy.get_default_context().on_shutdown({_ref(node.args[0])})", "python.rospy.lifecycle")
             return True
         if name == "rospy.get_namespace":
             if node.args or node.keywords:
@@ -1072,6 +1107,63 @@ def _assigned_names(tree: ast.AST, constructors: set[str]) -> set[str]:
                 elif isinstance(target, ast.Name):
                     targets.add(target.id)
     return targets
+
+
+def _is_message_of(argument: ast.AST, message_type: str, scope: ast.AST) -> bool:
+    """Whether ``argument`` is a ``message_type(...)`` call or a name only assigned from one in ``scope``."""
+    def constructs(value: ast.AST) -> bool:
+        return isinstance(value, ast.Call) and _dotted_name(value.func) == message_type
+
+    if constructs(argument):
+        return True
+    if not isinstance(argument, ast.Name):
+        return False
+    values = [
+        node.value for node in ast.walk(scope)
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == argument.id for t in node.targets)
+    ]
+    return bool(values) and all(constructs(value) for value in values)
+
+
+def _publisher_types(tree: ast.AST) -> dict[str, str]:
+    """Publisher name/attribute -> its message type name, when one plain type is used for it."""
+    found: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _dotted_name(node.value.func) == "rospy.Publisher"):
+            continue
+        call = node.value
+        type_node = call.args[1] if len(call.args) >= 2 else next((k.value for k in call.keywords if k.arg == "data_class"), None)
+        type_name = _dotted_name(type_node) if type_node is not None else None
+        for target in node.targets:
+            key = target.attr if isinstance(target, ast.Attribute) else target.id if isinstance(target, ast.Name) else None
+            if key is not None:
+                found.setdefault(key, set()).add(type_name or "")
+    return {key: next(iter(types)) for key, types in found.items() if len(types) == 1 and "" not in types}
+
+
+def _rospkg_get_path_calls(tree: ast.AST) -> list[ast.Call] | None:
+    """``rospkg.RosPack().get_path(pkg)`` calls, or None when rospkg is used any other way.
+
+    In ROS 2 the installed package files live in the share directory, which
+    ``ament_index_python.packages.get_package_share_directory`` returns.
+    """
+    calls: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get_path"
+            and isinstance(node.func.value, ast.Call)
+            and _dotted_name(node.func.value.func) == "rospkg.RosPack"
+            and not node.func.value.args
+            and not node.func.value.keywords
+            and len(node.args) == 1
+            and not node.keywords
+            and not isinstance(node.args[0], ast.Starred)
+        ):
+            calls.append(node)
+    uses = sum(1 for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id == "rospkg")
+    return calls if calls and uses == len(calls) else None
 
 
 def _assigns_name(tree: ast.AST, name: str) -> bool:

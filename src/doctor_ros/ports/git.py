@@ -159,11 +159,17 @@ class GitRepositoryAdapter:
             self._run(("add", "--", *values))
 
     def commit(self, message: str) -> str:
+        arguments: tuple[str, ...] = ("commit", "--no-edit", "-m", message)
         if self._prefix():
             # Only the fleet folder is committed, even if the user staged other files.
-            self._run(("commit", "--no-edit", "-m", message, "--", "."))
-        else:
-            self._run(("commit", "--no-edit", "-m", message))
+            arguments = (*arguments, "--", ".")
+        try:
+            self._run(arguments)
+        except GitOperationError as error:
+            # A rerun that rewrites identical reports has nothing new to record.
+            output = f"{error.result.stdout}\n{error.result.stderr}"
+            if "nothing to commit" not in output and "nothing added to commit" not in output:
+                raise
         return self.head_commit()
 
     def unstage(self, paths: Sequence[str]) -> None:
