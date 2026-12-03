@@ -47,7 +47,7 @@ def test_project_metadata_has_authoritative_version_and_exact_entry_points():
         "doctor-ros-mcp": "doctor_ros.mcp_server:main",
         "doctor-ros": "doctor_ros.cli:main",
     }
-    assert __version__ == "1.2.6"
+    assert __version__ == "1.2.7"
     assert project["dependencies"] == EXPECTED_DEPENDENCIES
     assert metadata["tool"]["hatch"]["version"]["path"] == "src/doctor_ros/__about__.py"
     assert metadata["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"] == {

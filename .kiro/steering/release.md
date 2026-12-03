@@ -4,7 +4,7 @@ inclusion: manual
 
 # Releasing doctor-ros
 
-Use this when asked to release a new version (for example "release 1.2.6").
+Use this when asked to release a new version (for example "release 1.2.7").
 Replace OLD with the current version and NEW with the new one.
 
 ## Before you start
