@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/doctor-ros-mark.svg" alt="Doctor ROS logo" width="96" height="96">
+  <img src="https://raw.githubusercontent.com/mari-muthu-k/doctor-ros/757f913b2aad34b8cdd1e54e95cc0de870915642/assets/doctor-ros-mark.svg" alt="Doctor ROS logo" width="96" height="96">
 </p>
 
 # Doctor ROS
