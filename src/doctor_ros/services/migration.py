@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
+from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
@@ -15,13 +17,14 @@ from doctor_ros.domain.models import (
     StageContext,
     TodoMarker,
 )
-from doctor_ros.data.vendored_sources import VendoredPackage, repos_file_text, vendored_in
+from doctor_ros.data.vendored_sources import VendoredPackage, overlay_copies, repos_file_text, vendored_in
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
 from doctor_ros.rules.gazebo_rules import bridge_plan, renamed_world, vendored_world_models
 from doctor_ros.rules.launch_rules import LaunchContext
+from doctor_ros.rules.python_rules import latched_publisher_topics
 from .jazzy_dependencies import _dependency_names
 from .outcome import outcome as stage_outcome, scan_todo_markers
 from .repository import manifest_package_name
@@ -65,7 +68,7 @@ _DEPENDENCY_RENAME_RULE_IDS = frozenset({
 # Every name is a rosdep key on Jazzy (see data/jazzy-snapshot.json).
 _RUNTIME_PACKAGES = frozenset({
     "action_msgs", "ament_index_python", "geometry_msgs", "nav2_amcl", "nav2_bringup",
-    "nav2_lifecycle_manager", "nav2_map_server", "nav2_msgs", "nav_msgs", "rclpy",
+    "nav2_lifecycle_manager", "nav2_map_server", "nav2_msgs", "nav_msgs", "rcl_interfaces", "rclpy",
     "robot_state_publisher", "ros_gz_bridge", "ros_gz_sim", "sensor_msgs", "std_msgs",
     "std_srvs", "tf2_ros", "xacro",
 })
@@ -276,7 +279,20 @@ class MigrationService:
             bridge_files=self._bridge_files(paths, roots, package_of),
             vendored_packages=frozenset(item.name for item in self._vendored_dependencies(paths)),
             namespaced_nav2=self._namespaced_nav2(launch_files),
+            latched_topics=self._latched_topics(paths),
         )
+
+    def _latched_topics(self, paths: tuple[str, ...]) -> frozenset[str]:
+        """Topic ends that a ROS 1 Python publisher of the Fleet latches (``latch=True``)."""
+        found: set[str] = set()
+        for path in paths:
+            if not path.endswith(".py") or path.endswith(".launch.py"):
+                continue
+            try:
+                found |= latched_publisher_topics(ast.parse(self.filesystem.read_text(path)))
+            except Exception:
+                continue  # unreadable or not Python 3: the Python converter reports it
+        return frozenset(found)
 
     def _model_paths(self, paths: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
         """Package -> model folders its package.xml exports as ``gazebo_model_path``, plus the vendored ones."""
@@ -688,6 +704,16 @@ class MigrationService:
                 changes.append(MigrationChange(
                     "vendored.repos", "fleet.repos", "fleet.repos", "changed", None, effective_robot_id,
                 ))
+                # The Dockerfile lays these over the vcs import checkout, as build does in its container.
+                data = files("doctor_ros").joinpath("data")
+                for package in vendored:
+                    for relative, destination in overlay_copies(package):
+                        text = data.joinpath(*relative.split("/")).read_text(encoding="utf-8")
+                        self.filesystem.write_text_atomic(destination, text)
+                        source_paths.add(destination)
+                        changes.append(MigrationChange(
+                            "vendored.overlay", relative, destination, "changed", None, effective_robot_id,
+                        ))
             except Exception as exc:
                 diagnostics.append(self._diagnostic(
                     "repos_file_write_failed", "fleet.repos could not be written.",

@@ -167,6 +167,9 @@ class LaunchContext:
     # exports as ``gazebo_model_path``. ROS 1 put them on GAZEBO_MODEL_PATH; gz sim reads
     # GZ_SIM_RESOURCE_PATH, so the Gazebo include of the launch file appends them.
     model_paths: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # Topic ends (``mission/ready``) that a ROS 1 Python publisher of the Fleet latches; the
+    # Python converter makes their subscribers TRANSIENT_LOCAL.
+    latched_topics: frozenset[str] = frozenset()
 
 
 _TF_NODES = frozenset({
@@ -768,7 +771,12 @@ class _Converter:
         include.append(ET.Element("arg", {"name": "params_file", "value": self.params_file_reference(destination)}))
         include.append(ET.Element("arg", {"name": "use_sim_time", "value": "$(var use_sim_time)"}))
         self.needs_sim_time_arg = True
-        return [include, *notes]
+        # ROS 1 move_base had no bond heartbeat. Nav2's lifecycle manager aborts the whole bringup
+        # when a node's bond is slower than 4 s (a busy or emulated host), and navigation_launch.py
+        # does not read bond_timeout from params_file, so it is set here (0.0 turns the bond off).
+        bond_note = ET.Comment(" doctor-ros: ROS 1 move_base had no bond heartbeat, 0.0 turns off the Nav2 bond timeout ")
+        bond = ET.Element("set_parameter", {"name": "bond_timeout", "value": "0.0"})
+        return [bond_note, bond, include, *notes]
 
     # --- includes -------------------------------------------------------
     def is_own_package(self, package: str) -> bool:

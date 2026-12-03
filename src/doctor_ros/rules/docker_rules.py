@@ -38,7 +38,7 @@ from pathlib import PurePosixPath
 
 import yaml
 
-from doctor_ros.data.vendored_sources import SOURCE_TABLE
+from doctor_ros.data.vendored_sources import OVERLAY_SUFFIX, OVERLAYS_DIR, SOURCE_TABLE
 from doctor_ros.domain.models import TodoMarker
 
 from .engine import RuleSpec, StructuredRuleResult
@@ -181,6 +181,8 @@ class _State:
     has_build: bool
     jazzy_packages: frozenset[str]
     vendored_urls: tuple[str, ...]
+    # Vendored_Packages with overlay files that migrate copied to OVERLAYS_DIR/<name>/.
+    overlay_packages: tuple[str, ...] = ()
     stages: set[str] = field(default_factory=set)
     bash_shell: bool = False
     vcs_inserted: bool = False
@@ -290,8 +292,8 @@ def _convert_apt(lines: list[str], state: _State) -> tuple[list[str], list[str]]
     return result, list(dict.fromkeys(notes))
 
 
-def _vcs_block() -> list[str]:
-    return [
+def _vcs_block(overlay_packages: tuple[str, ...] = ()) -> list[str]:
+    lines = [
         _comment(f"fetch the vendored packages listed in {REPOS_FILE} so that colcon builds them"),
         f"COPY {REPOS_FILE} {REPOS_FILE}",
         "RUN apt-get update \\",
@@ -299,6 +301,19 @@ def _vcs_block() -> list[str]:
         "    && rm -rf /var/lib/apt/lists/* \\",
         f"    && vcs import src < {REPOS_FILE}",
     ]
+    if overlay_packages:
+        # The pinned upstream sources do not build on Jazzy as they are (Gazebo Classic, pip at
+        # configure time); the same overlay that doctor-ros build applies is laid over them here.
+        lines.append(_comment(f"lay the doctor-ros overlay over the vendored packages (same files as doctor-ros build)"))
+        lines.append(f"COPY {OVERLAYS_DIR}/ {OVERLAYS_DIR}/")
+        # Overlay files carry OVERLAY_SUFFIX in the fleet; each is copied over the checkout without it.
+        copies = [
+            f"for f in $(cd {OVERLAYS_DIR}/{name} && find . -type f -name '*{OVERLAY_SUFFIX}'); do "
+            f't="src/{name}/${{f%{OVERLAY_SUFFIX}}}"; mkdir -p "$(dirname "$t")" && cp "{OVERLAYS_DIR}/{name}/$f" "$t" || exit 1; done'
+            for name in overlay_packages
+        ]
+        lines.append("RUN " + " \\\n    && ".join(copies))
+    return lines
 
 
 def _convert_run(item: _Item, state: _State) -> list[str]:
@@ -320,7 +335,7 @@ def _convert_run(item: _Item, state: _State) -> list[str]:
     result = notes + converted.split("\n")
     if converted != text and state.want_vcs and not state.vcs_inserted:
         state.vcs_inserted = True
-        result = notes + _vcs_block() + converted.split("\n")
+        result = notes + _vcs_block(state.overlay_packages) + converted.split("\n")
     return result
 
 
@@ -392,6 +407,10 @@ def convert_dockerfile(
         has_build=bool(_CATKIN.search(normalized)),
         jazzy_packages=_jazzy_packages(),
         vendored_urls=tuple(package.git_url.removesuffix(".git") for package in SOURCE_TABLE.values()),
+        overlay_packages=tuple(
+            name for name in sorted(SOURCE_TABLE)
+            if SOURCE_TABLE[name].overlay_files and (context is None or name in (vendored or ()))
+        ),
     )
     state.bash_shell = bool(re.search(r"^\s*SHELL\s*\[\s*[\"'](?:/bin/)?bash\b", normalized, re.M | re.I))
     if "vcs import" in normalized:

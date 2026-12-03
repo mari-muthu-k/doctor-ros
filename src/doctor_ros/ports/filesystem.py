@@ -65,12 +65,22 @@ class FileSystemAdapter:
     def _write_atomic(self, path: str | Path, content: bytes) -> None:
         target = self._resolve(path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        # mkstemp creates the file 0600; keep the mode of the file being replaced (an executable
+        # script stays executable), and give a new file the usual 0644.
+        try:
+            mode = target.stat().st_mode & 0o777
+        except OSError:
+            mode = 0o644
         fd, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
+            try:
+                os.chmod(temporary_name, mode)
+            except OSError:
+                pass
             os.replace(temporary_name, target)
         finally:
             if os.path.exists(temporary_name):

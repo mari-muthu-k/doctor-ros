@@ -205,6 +205,7 @@ class MigrationRuleEngine:
     def migrate(self, source: str, *, source_path: str = "<memory>", robot_id: str | None = None, package_name: str | None = None) -> RuleResult:
         suffix = Path(source_path).suffix.lower()
         if suffix == ".py" and Path(source_path).name != "setup.py":
+            self.python_rules.latched_topics = frozenset(getattr(self.launch_context, "latched_topics", frozenset()) or ())
             return RuleResult.from_python(self.python_rules.migrate(source, source_path=source_path, robot_id=robot_id))
         if suffix in {".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp"}:
             return RuleResult.from_cpp(

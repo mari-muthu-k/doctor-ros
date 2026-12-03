@@ -245,6 +245,7 @@ class _Context:
     imports: list[str] = field(default_factory=list)
     pieces: set[str] = field(default_factory=set)
     assumed: set[str] = field(default_factory=set)
+    latched_topics: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -258,6 +259,10 @@ class PythonAstMigration:
     """Apply the ordered, allow-listed Python migration rules."""
 
     rule_ids = PYTHON_RULE_IDS
+    # Topics some ROS 1 publisher of the fleet latches (set by the rule engine from the fleet).
+    # Their subscribers and wait_for_message calls get TRANSIENT_LOCAL: ROS 1 gave a late
+    # subscriber the last latched message on its own, ROS 2 only does so when both sides ask.
+    latched_topics: frozenset[str] = frozenset()
 
     def migrate(
         self,
@@ -295,6 +300,7 @@ class PythonAstMigration:
         notes: list[_Todo] = []
         qos_needed = False
         qos_durability_needed = False
+        latched_topics = frozenset(self.latched_topics) | latched_publisher_topics(tree)
         proxies = _service_proxies(tree)
         duration_names = _assigned_names(tree, {"rospy.Duration", "rospy.Duration.from_sec"})
         blocking = _is_blocking(tree, proxies, action_targets)
@@ -302,6 +308,7 @@ class PythonAstMigration:
             source, offsets, parents, proxies, duration_names, goal_status_imported=_imports_goal_status(tree),
             defines_time_methods=_defines_methods(tree, {"to_sec", "is_zero"}),
         )
+        ctx.latched_topics = latched_topics
 
         # Classes whose methods use the ROS API become rclpy Nodes.  The class
         # header and the first statement of __init__ are the only insertions.
@@ -346,7 +353,7 @@ class PythonAstMigration:
                         if node_import_needed:
                             replacement += "\nfrom rclpy.node import Node"
                         if _has_qos_call(tree):
-                            if _has_latched_qos(tree):
+                            if _has_latched_qos(tree) or _has_latched_subscriber(tree, latched_topics):
                                 replacement += "\nfrom rclpy.qos import QoSProfile, QoSDurabilityPolicy"
                                 qos_durability_needed = True
                             else:
@@ -426,6 +433,8 @@ class PythonAstMigration:
                 else:
                     if replacement.startswith("_doctor_ros_dict_parameter("):
                         ctx.pieces.add("dict_parameter")
+                    if "ParameterDescriptor(dynamic_typing=True)" in replacement:
+                        ctx.imports.append("from rcl_interfaces.msg import ParameterDescriptor")
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.parameter", robot_id))
             elif name in _LOG_LEVELS:
                 replacement = self._log_replacement(node, name, source, parents)
@@ -434,7 +443,7 @@ class PythonAstMigration:
                 else:
                     edits.append(self._edit_node(node, source_path, offsets, replacement, "python.rospy.logging", robot_id))
             elif name in {"rospy.Publisher", "rospy.Subscriber"}:
-                replacement, qos_flags, reason = self._communication_replacement(node, name, source, parents)
+                replacement, qos_flags, reason = self._communication_replacement(node, name, source, parents, ctx.latched_topics)
                 if replacement is None:
                     todos.append(_Todo(node, "python.rospy.publisher" if name.endswith("Publisher") else "python.rospy.subscriber", reason or "communication declaration is unsupported"))
                 else:
@@ -708,6 +717,10 @@ class PythonAstMigration:
         expression = f"{receiver}.declare_parameter({name!r}"
         if default is not None:
             expression += f", {default}"
+            if _is_number_literal(node.args[1]):
+                # ROS 1 parameters had no fixed type: a launch value of 120 met a default of 120.0.
+                # rclpy rejects an int for a double parameter unless the type is dynamic.
+                return expression + ", ParameterDescriptor(dynamic_typing=True)).value", None
         return expression + ").value", None
 
     @staticmethod
@@ -724,7 +737,9 @@ class PythonAstMigration:
         return f"{receiver}.get_logger().{_LOG_LEVELS[name]}({message})"
 
     @staticmethod
-    def _communication_replacement(node: ast.Call, name: str, source: str, parents: dict[ast.AST, ast.AST]) -> tuple[str | None, tuple[bool, bool], str | None]:
+    def _communication_replacement(
+        node: ast.Call, name: str, source: str, parents: dict[ast.AST, ast.AST], latched_topics: frozenset[str] = frozenset(),
+    ) -> tuple[str | None, tuple[bool, bool], str | None]:
         publisher = name.endswith("Publisher")
         allowed = {"queue_size", "latch"} if publisher else {"queue_size", "callback_args"}
         if len(node.args) < 2:
@@ -749,6 +764,9 @@ class PythonAstMigration:
         depth = _segment(queue, source) if queue is not None else "10"
         qos = f"QoSProfile(depth={depth}"
         durability = bool(latch is not None and getattr(latch, "value", False))
+        if not publisher and is_latched_topic(node.args[0], latched_topics):
+            # A ROS 1 subscriber got the last latched message even when it subscribed late.
+            durability = True
         if durability:
             qos += ", durability=QoSDurabilityPolicy.TRANSIENT_LOCAL"
         qos += ")"
@@ -901,7 +919,8 @@ class PythonAstMigration:
                 return unsupported("`rospy.wait_for_message` needs a topic, a type and an optional timeout", "python.rospy.lifecycle")
             timeout = node.args[2] if len(node.args) == 3 else keywords.get("timeout")
             text = f"_doctor_ros_wait_for_message({receiver}, {_ref(node.args[0])}, {_ref(node.args[1])}"
-            text += f", timeout={_ref(timeout)})" if timeout is not None else ")"
+            text += f", timeout={_ref(timeout)}" if timeout is not None else ""
+            text += ", latched=True)" if is_latched_topic(node.args[0], c.latched_topics) else ")"
             c.pieces.add("wait_for_message")
             add(node, text, "python.rospy.lifecycle")
             return True
@@ -1266,6 +1285,80 @@ def _has_qos_call(tree: ast.AST) -> bool:
 
 def _has_latched_qos(tree: ast.AST) -> bool:
     return any(isinstance(node, ast.Call) and _dotted_name(node.func) in {"rospy.Publisher", "rospy.Subscriber"} and any(keyword.arg == "latch" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True for keyword in node.keywords) for node in ast.walk(tree))
+
+
+# Topics that Nav2 publishes TRANSIENT_LOCAL (latched): a ROS 1 subscriber of them never needed to
+# ask for the last message. Subscriptions to anything else stay VOLATILE, because a TRANSIENT_LOCAL
+# subscription does not match a VOLATILE publisher.
+NAV2_LATCHED_TOPICS = frozenset({"amcl_pose", "map", "map_metadata"})
+_PLACEHOLDER = re.compile(r"%[-+ #0-9.]*[a-zA-Z]|\{[^{}]*\}")
+
+
+def topic_tail(node: ast.AST) -> str | None:
+    """The literal end of a topic expression, without a leading slash.
+
+    ``'mission/ready'`` -> ``mission/ready``; ``'/%s/amcl_pose' % cart`` and ``f'/{cart}/amcl_pose'``
+    -> ``amcl_pose``; ``ns + '/map'`` -> ``map``. ``None`` when the end is not a literal.
+    """
+    text: str | None = None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        text = node.value
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+            text = _PLACEHOLDER.split(node.left.value)[-1]
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        text = topic_tail(node.right)
+        return text
+    elif isinstance(node, ast.JoinedStr) and node.values:
+        last = node.values[-1]
+        if isinstance(last, ast.Constant) and isinstance(last.value, str):
+            text = last.value
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+        if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+            text = _PLACEHOLDER.split(node.func.value.value)[-1]
+    if text is None:
+        return None
+    text = text.strip("/")
+    return text or None
+
+
+def latched_publisher_topics(tree: ast.AST) -> frozenset[str]:
+    """Topic tails of the ``rospy.Publisher(..., latch=True)`` calls in one file."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and _dotted_name(node.func) == "rospy.Publisher" and node.args):
+            continue
+        if any(keyword.arg == "latch" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True for keyword in node.keywords):
+            tail = topic_tail(node.args[0])
+            if tail:
+                found.add(tail)
+    return frozenset(found)
+
+
+def is_latched_topic(node: ast.AST, latched_topics: frozenset[str]) -> bool:
+    """Whether a subscribed topic expression names a latched topic (matched on the topic end)."""
+    tail = topic_tail(node)
+    if not tail:
+        return False
+    for topic in latched_topics | NAV2_LATCHED_TOPICS:
+        if tail == topic or tail.endswith("/" + topic):
+            return True
+    return False
+
+
+def _has_latched_subscriber(tree: ast.AST, latched_topics: frozenset[str]) -> bool:
+    return any(
+        isinstance(node, ast.Call) and _dotted_name(node.func) == "rospy.Subscriber" and node.args
+        and is_latched_topic(node.args[0], latched_topics)
+        for node in ast.walk(tree)
+    )
+
+
+def _is_number_literal(node: ast.AST) -> bool:
+    """An int or float literal (also negative); bool is not a number here."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        node = node.operand
+    return isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool)
 
 
 def _has_qos_import(tree: ast.AST) -> bool:

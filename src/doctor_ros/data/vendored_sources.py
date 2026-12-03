@@ -77,6 +77,22 @@ def overlay_destination(package: VendoredPackage, relative: str) -> str:
     return relative[len(prefix):]
 
 
+# Fleet folder that migrate fills with the overlay files of the Vendored_Packages, so a Docker build
+# (which only sees the fleet folder) can lay them over the ``vcs import`` checkout like build does.
+# Each file gets OVERLAY_SUFFIX, so colcon, analyze and migrate never take the overlay's
+# package.xml or scripts for a package or a source of the fleet.
+OVERLAYS_DIR = "fleet_overlays"
+OVERLAY_SUFFIX = ".overlay"
+
+
+def overlay_copies(package: VendoredPackage) -> tuple[tuple[str, str], ...]:
+    """(package-data path, fleet path) of each overlay file, e.g. ``fleet_overlays/<name>/CMakeLists.txt.overlay``."""
+    return tuple(
+        (relative, f"{OVERLAYS_DIR}/{package.name}/{overlay_destination(package, relative)}{OVERLAY_SUFFIX}")
+        for relative in package.overlay_files
+    )
+
+
 def ros1_vendored(packages: Iterable[VendoredPackage]) -> tuple[VendoredPackage, ...]:
     """The entries that have a ROS 1 source, in the given order."""
     return tuple(item for item in packages if item.ros1_branch and item.ros1_commit)
@@ -102,5 +118,6 @@ def repos_file_text(packages: Iterable[VendoredPackage]) -> str:
 
 
 __all__ = [
-    "SOURCE_TABLE", "VendoredPackage", "overlay_destination", "repos_file_text", "ros1_vendored", "vendored_in",
+    "OVERLAYS_DIR", "OVERLAY_SUFFIX", "SOURCE_TABLE", "VendoredPackage", "overlay_copies", "overlay_destination", "repos_file_text",
+    "ros1_vendored", "vendored_in",
 ]

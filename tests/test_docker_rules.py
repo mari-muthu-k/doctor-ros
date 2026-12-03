@@ -280,3 +280,31 @@ def test_property_14_unparsable_files_unchanged(junk):
         assert result.status == "todo" and result.content == source and "docker-compose.yaml" in result.reason
     dockerfile = convert_dockerfile("Dockerfile", "NOPE " + junk)
     assert dockerfile.status == "todo" and dockerfile.content == "NOPE " + junk and "Dockerfile" in dockerfile.reason
+
+
+def test_vcs_step_lays_the_build_overlay_over_the_vendored_sources(tmp_path):
+    # The generated Dockerfile failed on find_package(gazebo_ros): vcs import pulled the upstream
+    # world without the overlay that doctor-ros build applies.
+    dockerfile = "FROM ros:noetic\nRUN catkin_make\n"
+    package_xml = (
+        '<?xml version="1.0"?>\n<package format="2"><name>pkg</name><version>1.0.0</version>'
+        "<description>d</description><maintainer email=\"a@b.c\">m</maintainer><license>MIT</license>"
+        f"<buildtool_depend>catkin</buildtool_depend><depend>{VENDORED}</depend></package>\n"
+    )
+    root = tmp_path / "fleet"
+    (root / "pkg").mkdir(parents=True)
+    (root / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+    (root / "pkg" / "package.xml").write_text(package_xml, encoding="utf-8")
+    _migrate(root)
+    text = (root / "Dockerfile").read_text(encoding="utf-8")
+    package = SOURCE_TABLE[VENDORED]
+    assert "COPY fleet_overlays/ fleet_overlays/" in text
+    assert f"cp \"fleet_overlays/{VENDORED}/$f\"" in text
+    assert text.index("vcs import src < fleet.repos") < text.index("COPY fleet_overlays/") < text.index("colcon build --symlink-install")
+    for relative in package.overlay_files:
+        name = relative.split("/", 2)[2]
+        copied = root / "fleet_overlays" / VENDORED / f"{name}.overlay"
+        assert copied.is_file(), copied
+    # No package.xml or CMakeLists.txt under the overlay folder: colcon and analyze must not see a package there.
+    assert not list((root / "fleet_overlays").rglob("package.xml"))
+    assert not list((root / "fleet_overlays").rglob("CMakeLists.txt"))

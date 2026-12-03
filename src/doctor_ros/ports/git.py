@@ -157,6 +157,13 @@ class GitRepositoryAdapter:
         values = tuple(paths)
         if values:
             self._run(("add", "--", *values))
+            executables = tuple(value for value in values if _has_shebang(self._root / value))
+            if executables:
+                # Scripts run as programs (ros2 run, --symlink-install) need the executable bit.
+                # A Windows checkout (core.filemode=false) never records it, so set it in the index.
+                for value in executables:
+                    _make_executable(self._root / value)
+                self._run(("update-index", "--chmod=+x", "--", *executables))
 
     def commit(self, message: str) -> str:
         arguments: tuple[str, ...] = ("commit", "--no-edit", "-m", message)
@@ -266,3 +273,22 @@ class GitRepository(Protocol):
     def add_worktree(self, path: Path | str, commit: str) -> None: ...
     def remove_worktree(self, path: Path | str) -> None: ...
     def fleet_path_in(self, worktree: Path | str) -> Path: ...
+
+
+def _has_shebang(path: Path) -> bool:
+    """A regular file that starts with ``#!`` (a script meant to run as a program)."""
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            return stream.read(2) == b"#!"
+    except OSError:
+        return False
+
+
+def _make_executable(path: Path) -> None:
+    try:
+        mode = path.stat().st_mode
+        path.chmod(mode | ((mode & 0o444) >> 2))
+    except OSError:
+        pass  # the index bit is what the commit records

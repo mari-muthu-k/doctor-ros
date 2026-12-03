@@ -145,16 +145,55 @@ _RATE = Piece(
 _WAIT_MESSAGE = Piece(
     "wait_for_message",
     ("_doctor_ros_wait_for_message",),
-    ("from rclpy.wait_for_message import wait_for_message as _doctor_ros_rclpy_wait_for_message",),
+    (
+        "import rclpy",
+        "import threading",
+        "from rclpy.qos import QoSProfile, QoSDurabilityPolicy",
+        "from rclpy.wait_for_message import wait_for_message as _doctor_ros_rclpy_wait_for_message",
+    ),
     ("seconds",),
-    '''def _doctor_ros_wait_for_message(node, topic, msg_type, timeout=None):
-    """ROS 1 wait_for_message: return the next message, raise TimeoutError after ``timeout`` seconds."""
-    seconds = -1.0 if timeout is None else _doctor_ros_seconds(timeout)
-    received, message = _doctor_ros_rclpy_wait_for_message(msg_type, node, topic, time_to_wait=seconds)
-    if not received:
+    '''def _doctor_ros_wait_for_message(node, topic, msg_type, timeout=None, latched=False):
+    """ROS 1 wait_for_message: return the next message, raise TimeoutError after ``timeout`` seconds.
+
+    ``latched`` subscribes TRANSIENT_LOCAL, so the last message of a latched topic arrives even
+    when it was published before this call (ROS 1 did that for every latched topic).
+    A node that an executor already spins (_doctor_ros_spin_in_background) gets the message
+    through a subscription callback: rclpy's wait_for_message would race that executor for it.
+    """
+    seconds = None if timeout is None else _doctor_ros_seconds(timeout)
+    if latched:
+        qos = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+    else:
+        qos = QoSProfile(depth=1)
+    if node.executor is None:
+        received, message = _doctor_ros_rclpy_wait_for_message(
+            msg_type, node, topic, qos_profile=qos, time_to_wait=-1.0 if seconds is None else seconds,
+        )
+        if not received:
+            raise TimeoutError("timed out waiting for a message on %s" % topic)
+        return message
+    got = threading.Event()
+    box = []
+
+    def _on_message(msg):
+        if not box:
+            box.append(msg)
+            got.set()
+
+    subscription = node.create_subscription(msg_type, topic, _on_message, qos)
+    try:
+        waited = 0.0
+        while rclpy.ok() and not got.wait(0.1):
+            waited += 0.1
+            if seconds is not None and waited >= seconds:
+                break
+    finally:
+        node.destroy_subscription(subscription)
+    if not box:
         raise TimeoutError("timed out waiting for a message on %s" % topic)
-    return message''',
+    return box[0]''',
 )
+
 
 _WAIT_SERVICE = Piece(
     "wait_for_service",
@@ -209,6 +248,8 @@ _MOVE_BASE = Piece(
         "from nav2_msgs.action import NavigateToPose",
         "from rclpy.action import ActionClient",
         "from rclpy.duration import Duration",
+        "from std_srvs.srv import Trigger",
+        "import time",
     ),
     ("seconds",),
     '''class _DoctorRosMoveBaseClient:
@@ -230,10 +271,38 @@ _MOVE_BASE = Piece(
         self._cancel_requested = False
 
     def wait_for_server(self, timeout=None):
+        """ROS 1 move_base offered its action only once it could take goals. Nav2 offers
+        navigate_to_pose before its lifecycle manager activates the stack and rejects goals until
+        then, so this also waits for lifecycle_manager_navigation/is_active to report true.
+        Without that service (no Nav2 lifecycle manager in this namespace) the action server is enough.
+        """
         seconds = None if timeout is None else _doctor_ros_seconds(timeout)
         if seconds is not None and seconds <= 0:
             seconds = None  # a zero ROS 1 Duration means wait forever
-        return self._client.wait_for_server(timeout_sec=seconds)
+        start = time.monotonic()
+        if not self._client.wait_for_server(timeout_sec=seconds):
+            return False
+        active = self._node.create_client(Trigger, "lifecycle_manager_navigation/is_active")
+        try:
+            pause = threading.Event()
+            while rclpy.ok():
+                left = None if seconds is None else seconds - (time.monotonic() - start)
+                if left is not None and left <= 0:
+                    return False
+                if active.wait_for_service(timeout_sec=1.0 if left is None else min(1.0, left)):
+                    future = active.call_async(Trigger.Request())
+                    answered = threading.Event()
+                    future.add_done_callback(lambda _done: answered.set())
+                    answered.wait(5.0)
+                    response = future.result() if future.done() else None
+                    if response is not None and response.success:
+                        return True
+                elif time.monotonic() - start > 30.0:
+                    return True  # no Nav2 lifecycle manager here: the action server is all there is
+                pause.wait(1.0)
+            return False
+        finally:
+            self._node.destroy_client(active)
 
     def send_goal(self, goal):
         self._generation += 1
