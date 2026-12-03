@@ -380,6 +380,7 @@ class VerifyService:
                     layout=layout,
                     launch_args=spec.launch_args_ros2,
                     vendored=BuildService._vendored_dependencies(Path(self.git.root)),
+                    expected_nodes=tuple(sorted(set(spec.node_map.values()))),
                 )
                 observation = runner.run(plan)
             log_text = observation.log_text

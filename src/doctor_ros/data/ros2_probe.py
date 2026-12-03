@@ -64,6 +64,36 @@ def _graph(args):
     return 0
 
 
+def _wait_for_pose(node, args):
+    """Block until map -> base frame resolves (or amcl published a pose); give up after the timeout.
+
+    bt_navigator aborts goals sent before the robot pose is known, so the first goal waits for it.
+    """
+    import rclpy
+    from geometry_msgs.msg import PoseWithCovarianceStamped
+    from rclpy.duration import Duration
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+    from rclpy.time import Time
+    from tf2_ros import Buffer, TransformListener
+
+    seen = {"pose": False}
+
+    def on_pose(_message):
+        seen["pose"] = True
+
+    qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    node.create_subscription(PoseWithCovarianceStamped, args.pose_topic, on_pose, qos)
+    buffer = Buffer()
+    listener = TransformListener(buffer, node)  # noqa: F841 (keeps its subscriptions alive)
+    deadline = time.monotonic() + args.pose_timeout
+    while time.monotonic() < deadline:
+        rclpy.spin_once(node, timeout_sec=0.2)
+        if seen["pose"] or buffer.can_transform(args.frame, args.base_frame, Time(), Duration(seconds=0.0)):
+            return True
+    sys.stderr.write("robot pose %s -> %s not available after %.0f s\n" % (args.frame, args.base_frame, args.pose_timeout))
+    return False
+
+
 def _navigate(args):
     import rclpy
     from action_msgs.msg import GoalStatus
@@ -91,6 +121,7 @@ def _navigate(args):
     if not client.wait_for_server(timeout_sec=args.server_timeout):
         sys.stderr.write("NavigateToPose action server is not available\n")
         return 3
+    _wait_for_pose(node, args)
     outcomes = []
     for order, goal in enumerate(goals, start=1):
         request = NavigateToPose.Goal()
@@ -148,6 +179,9 @@ def main(argv=None):
     navigate.add_argument("--frame", default="map")
     navigate.add_argument("--server-timeout", type=float, default=120.0)
     navigate.add_argument("--goal-timeout", type=float, default=300.0)
+    navigate.add_argument("--base-frame", default="base_footprint")
+    navigate.add_argument("--pose-topic", default="/amcl_pose")
+    navigate.add_argument("--pose-timeout", type=float, default=90.0)
     args = parser.parse_args(argv)
     if args.command == "graph":
         return _graph(args)
