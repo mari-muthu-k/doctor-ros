@@ -12,6 +12,7 @@ import argparse
 import json
 import math
 import sys
+import time
 
 
 def _graph(args):
@@ -61,6 +62,29 @@ def _yaw_quaternion(yaw):
     return math.sin(yaw / 2.0), math.cos(yaw / 2.0)
 
 
+def _wait_for_pose(args):
+    """Block until map -> base frame resolves (or amcl published a pose); give up after the timeout."""
+    import rospy
+    import tf2_ros
+    from geometry_msgs.msg import PoseWithCovarianceStamped
+
+    seen = {"pose": False}
+
+    def on_pose(_message):
+        seen["pose"] = True
+
+    rospy.Subscriber(args.pose_topic, PoseWithCovarianceStamped, on_pose, queue_size=1)
+    buffer = tf2_ros.Buffer()
+    listener = tf2_ros.TransformListener(buffer)  # noqa: F841 (keeps its subscriptions alive)
+    deadline = time.monotonic() + args.pose_timeout
+    while time.monotonic() < deadline and not rospy.is_shutdown():
+        if seen["pose"] or buffer.can_transform(args.frame, args.base_frame, rospy.Time(0)):
+            return True
+        time.sleep(0.2)
+    sys.stderr.write("robot pose %s -> %s not available after %.0f s\n" % (args.frame, args.base_frame, args.pose_timeout))
+    return False
+
+
 def _navigate(args):
     import actionlib
     import rospy
@@ -85,6 +109,7 @@ def _navigate(args):
     if not client.wait_for_server(rospy.Duration(args.server_timeout)):
         sys.stderr.write("move_base action server is not available\n")
         return 3
+    _wait_for_pose(args)
     for order, goal in enumerate(goals, start=1):
         target = MoveBaseGoal()
         target.target_pose.header.frame_id = args.frame
@@ -133,6 +158,9 @@ def main(argv=None):
     navigate.add_argument("--frame", default="map")
     navigate.add_argument("--server-timeout", type=float, default=120.0)
     navigate.add_argument("--goal-timeout", type=float, default=300.0)
+    navigate.add_argument("--base-frame", default="base_footprint")
+    navigate.add_argument("--pose-topic", default="/amcl_pose")
+    navigate.add_argument("--pose-timeout", type=float, default=90.0)
     args = parser.parse_args(argv)
     if args.command == "graph":
         return _graph(args) or 0

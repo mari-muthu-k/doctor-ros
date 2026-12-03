@@ -37,6 +37,7 @@ class BaselinePlan:
     layout: WorkspaceLayout | None = None
     launch_args: Mapping[str, str] = field(default_factory=dict)
     vendored: tuple[VendoredPackage, ...] = ()   # packages cloned from their ROS 1 source
+    expected_nodes: tuple[str, ...] = ()         # ROS 1 nodes to wait for before the graph is taken
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class VerificationPlan:
     layout: WorkspaceLayout | None = None
     launch_args: Mapping[str, str] = field(default_factory=dict)
     vendored: tuple[VendoredPackage, ...] = ()   # packages cloned and overlaid like build does
+    expected_nodes: tuple[str, ...] = ()         # ROS 2 nodes to wait for before the graph is taken
 
 
 @dataclass(frozen=True)

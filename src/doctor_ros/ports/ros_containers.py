@@ -47,6 +47,9 @@ HEADLESS_RENDERING_ENV = {
 }
 XVFB = "xvfb-run -a "
 SENSOR_WAIT_SECONDS = 60
+NODE_WAIT_SECONDS = 90     # bounded wait for every mapped node before the graph is taken
+CLOCK_WAIT_SECONDS = 20    # how long the world launch gets to publish /clock before the harness bridges it
+POSE_WAIT_SECONDS = 90     # how long the probe waits for map -> base_footprint before the first goal
 SENSOR_TOPICS = "scan|lidar|laser"
 
 
@@ -88,6 +91,24 @@ def _missing_assets(workspace: Path, assets: dict[str, str | None], required: tu
 def _launch_args(arguments: Mapping[str, str]) -> str:
     """`` key:=value`` words for roslaunch / ros2 launch, each shell-quoted."""
     return "".join(f" {q(f'{key}:={value}')}" for key, value in arguments.items())
+
+
+def _wait_for_nodes(list_command: str, nodes: Sequence[str]) -> str:
+    """Shell loop that waits (bounded) until every expected node is listed; empty when none are expected."""
+    if not nodes:
+        return ""
+    checks = " && ".join(f'printf "%s\\n" "$listed" | grep -qxF {q(node)}' for node in nodes)
+    return (
+        f"for i in $(seq {NODE_WAIT_SECONDS}); do listed=$({list_command} 2>/dev/null); "
+        f"if {checks}; then break; fi; sleep 1; done; "
+    )
+
+
+def _pose_args(namespace: str, pose_topic: str) -> str:
+    """Probe arguments for the robot-pose wait: its base frame and its amcl pose topic."""
+    base = f"{namespace}/base_footprint" if namespace else "base_footprint"
+    topic = f"/{namespace}/{pose_topic}" if namespace else f"/{pose_topic}"
+    return f" --base-frame {q(base)} --pose-topic {q(topic)} --pose-timeout {POSE_WAIT_SECONDS}"
 
 
 def _namespace(value: str | None) -> str:
@@ -288,7 +309,8 @@ class NoeticBaselineRecorder(_SessionAdapter):
             prefix = f"ROS_NAMESPACE={q(ns)} "
         launch = f"{prefix}roslaunch {q(_repo_path(plan.launch or ''))}{_launch_args(plan.launch_args)}"
         self._exec(session, log, f"{ws} && {launch} > /out/launch.log 2>&1", detach=True)
-        nodes = self._exec(session, log, f"{ws} && for i in $(seq 60); do rosnode list 2>/dev/null | grep -v '^/rosout$' | grep -q . && break; sleep 1; done; sleep 3; rosnode list")
+        nodes = self._exec(session, log, f"{ws} && for i in $(seq 60); do rosnode list 2>/dev/null | grep -v '^/rosout$' | grep -q . && break; sleep 1; done; "
+                                         f"{_wait_for_nodes('rosnode list', plan.expected_nodes)}sleep 3; rosnode list")
         app_nodes = [line for line in nodes.stdout.splitlines() if line.strip() and line.strip() != "/rosout"]
         if not app_nodes:
             failure = Unavailable("baseline", "the ROS 1 launch file started no nodes")
@@ -323,7 +345,7 @@ class NoeticBaselineRecorder(_SessionAdapter):
             (output / "goals.json").write_text(_goals_json(scenario), encoding="utf-8")
             odom = q(_qualified(ns, plan.odometry_topic or "odom"))
             action = f" --action {q(_qualified(ns, 'move_base'))}" if ns else ""
-            driven = self._exec(session, log, f"{ws} && python3 /out/ros1_probe.py navigate --goals /out/goals.json --out /out/navigation.json --odom {odom}{action}")
+            driven = self._exec(session, log, f"{ws} && python3 /out/ros1_probe.py navigate --goals /out/goals.json --out /out/navigation.json{_pose_args(ns, 'amcl_pose')} --odom {odom}{action}")
             data = _read_json(output / "navigation.json")
             if driven.exit_code == 3:
                 navigation = Unavailable("baseline", "the move_base action server did not become available")
@@ -425,7 +447,8 @@ class JazzySimRunner(_SessionAdapter):
         wrapper = f'<launch>\n  <set_parameter name="use_sim_time" value="true"/>\n{include}\n</launch>\n'
         (output / "verify.launch.xml").write_text(wrapper, encoding="utf-8")
         self._exec(session, log, f"{ws} && ros2 launch /out/verify.launch.xml > /out/launch.log 2>&1", detach=True)
-        nodes = self._exec(session, log, f"{ws} && for i in $(seq 30); do ros2 node list 2>/dev/null | grep -v doctor_ros_probe | grep -q . && break; sleep 1; done; sleep 3; ros2 node list")
+        nodes = self._exec(session, log, f"{ws} && for i in $(seq 30); do ros2 node list 2>/dev/null | grep -v doctor_ros_probe | grep -q . && break; sleep 1; done; "
+                                         f"{_wait_for_nodes('ros2 node list', plan.expected_nodes)}sleep 3; ros2 node list")
         app_nodes = [line for line in nodes.stdout.splitlines() if line.strip() and "doctor_ros_probe" not in line]
         if not app_nodes:
             failure = Unavailable("migrated_app", "the migrated launch file started no ROS 2 nodes")
@@ -462,7 +485,7 @@ class JazzySimRunner(_SessionAdapter):
             (output / "goals.json").write_text(_goals_json(scenario), encoding="utf-8")
             odom = q(_qualified(ns, plan.odometry_topic or "odom"))
             action = f" --action {q(_qualified(ns, 'navigate_to_pose'))}" if ns else ""
-            driven = self._exec(session, log, f"{ws} && python3 /out/ros2_probe.py navigate --goals /out/goals.json --out /out/navigation.json --odom {odom}{action}")
+            driven = self._exec(session, log, f"{ws} && python3 /out/ros2_probe.py navigate --goals /out/goals.json --out /out/navigation.json{_pose_args(ns, 'amcl_pose')} --odom {odom}{action}")
             nav_data = _read_json(output / "navigation.json")
             if driven.exit_code == 3:
                 navigation = Unavailable("nav2", "the NavigateToPose action server did not become available")
@@ -497,7 +520,15 @@ class JazzySimRunner(_SessionAdapter):
         running = self._exec(session, log, "sleep 5; pgrep -f 'gz sim'")
         if not running.succeeded:
             return Unavailable("gazebo", "headless Gazebo Harmonic (gz sim -s) did not start; see gz.log"), False
-        self._exec(session, log, f"{ws} && ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock > /out/bridge.log 2>&1", detach=True)
+        # A migrated world launch normally runs its own clock bridge; a second one republishes /clock
+        # and makes TF report jumps back in time. Start the harness bridge only when nobody publishes.
+        clock = self._exec(
+            session, log,
+            f"{ws} && for i in $(seq {CLOCK_WAIT_SECONDS}); do "
+            f"ros2 topic info /clock 2>/dev/null | grep -Eq 'Publisher count: [1-9]' && exit 0; sleep 1; done; exit 1",
+        )
+        if not clock.succeeded:
+            self._exec(session, log, f"{ws} && ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock > /out/bridge.log 2>&1", detach=True)
         if scenario.robot_spawns_itself:
             return Unavailable("nav2", "navigation has not run yet"), True
         model = _repo_path(scenario.robot_model or "")

@@ -252,6 +252,7 @@ class BaselineService:
                     layout=layout,
                     launch_args=spec.launch_args_ros1,
                     vendored=ros1_vendored(BuildService._vendored_dependencies(fleet_dir)),
+                    expected_nodes=tuple(sorted(spec.node_map)),
                 )
                 try:
                     observation = self._recorder(runtime).record(plan)
