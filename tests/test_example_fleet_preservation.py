@@ -418,4 +418,4 @@ def test_shipped_mcp_json_pins_the_published_server():
     server = config["mcpServers"]["doctor-ros"]
     assert server["command"] == "uvx"
     assert server["args"] == ["doctor-ros-mcp==1.2.6"]
-    assert re.fullmatch(r"doctor-ros-mcp==1\.2\.5", server["args"][0])
+    assert re.fullmatch(r"doctor-ros-mcp==1\.2\.6", server["args"][0])
