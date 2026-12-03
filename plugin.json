@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "doctor-ros",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Migrate a ROS 1 robot fleet to ROS 2 Jazzy and Open-RMF one robot at a time while the rest of the fleet keeps working: analyze, migrate, build, verify, fleet configuration and on-site rollout files.",
   "author": {
     "name": "Doctor ROS contributors",
