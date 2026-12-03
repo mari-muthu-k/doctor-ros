@@ -351,9 +351,12 @@ class SetupService:
                 )
             selected_branch = requested
         else:
-            selected_branch = self.DEFAULT_BRANCH
-            # ``branch`` is an alternative only when the requested default is
-            # occupied; otherwise the default is deterministic.
+            # A requested alternative is used when it is free: not the default, not owned
+            # by another fleet (checked above) and not an existing local branch.
+            if requested != self.DEFAULT_BRANCH and requested not in snapshot.local_branches:
+                selected_branch = requested
+            else:
+                selected_branch = self.DEFAULT_BRANCH
 
         if selected_branch in snapshot.local_branches:
             return SetupResult(
