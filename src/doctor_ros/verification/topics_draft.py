@@ -21,6 +21,8 @@ INFRASTRUCTURE_TOPICS = frozenset({
 })
 
 MOVE_BASE_RULE_ID = "python.actionlib.move_base"
+# Recorded by migrate when a launch file's move_base became a Nav2 parameter file.
+NAV2_RULE_ID = "launch.nav2_params"
 # Mapping values that are edited as a whole: a draft must never add keys back.
 ATOMIC_KEYS = frozenset({"field_map", "expected_qos"})
 KNOWN_ACTION_MAPPINGS: Mapping[str, Mapping[str, Any]] = {
@@ -106,6 +108,14 @@ def _rule_ids(value: Any) -> set[str]:
         for item in value:
             found |= _rule_ids(item)
     return found
+
+
+def _ros2_node(node: str, nav2: bool) -> str:
+    """The ROS 2 node that replaces a ROS 1 node: ``/<ns>/move_base`` becomes ``/<ns>/bt_navigator`` under Nav2."""
+    prefix, _, base = node.rpartition("/")
+    if nav2 and base == "move_base":
+        return f"{prefix}/bt_navigator"
+    return node
 
 
 def _direction(name: str, graph: RosGraph | None) -> str:
@@ -259,7 +269,12 @@ def draft(
         unique.setdefault(mapping.ros1_name, mapping)
     node_map = {}
     if ros1_graph is not None:
-        node_map = {node: node for node in sorted(ros1_graph.nodes) if not is_infrastructure_node(node)}
+        # Migrated to Nav2, the robot has no move_base node; bt_navigator takes over its goals.
+        nav2 = NAV2_RULE_ID in rule_ids
+        node_map = {
+            node: _ros2_node(node, nav2)
+            for node in sorted(ros1_graph.nodes) if not is_infrastructure_node(node)
+        }
     odometry = next(
         (m.ros1_name for m in unique.values()
          if m.kind == "topic" and (m.ros1_type.endswith("/Odometry") or m.ros1_name.endswith("/odom"))),

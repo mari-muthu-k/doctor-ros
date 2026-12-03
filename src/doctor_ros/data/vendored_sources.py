@@ -24,6 +24,7 @@ class VendoredPackage:
     overlay_files: tuple[str, ...]    # package-data paths relative to doctor_ros/data
     ros1_branch: str | None = None    # optional ROS 1 source (same repo) for the Noetic baseline build
     ros1_commit: str | None = None    # 40 lowercase hex, required with ros1_branch
+    model_dirs: tuple[str, ...] = ()  # install-share folders with models, appended to GZ_SIM_RESOURCE_PATH
 
     def __post_init__(self) -> None:
         if not self.name or not self.git_url or not self.branch:
@@ -63,6 +64,7 @@ SOURCE_TABLE: Mapping[str, VendoredPackage] = _validated((
         ),
         ros1_branch="ros1",
         ros1_commit="39969a9d250135835cf13b480865647d1a87b6f4",
+        model_dirs=("models", "fuel_models"),
     ),
 ))
 
