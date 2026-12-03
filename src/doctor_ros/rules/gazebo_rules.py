@@ -539,9 +539,28 @@ def _convert_sdf_model(source_path: str, source: str, root: ET.Element) -> Struc
     )
 
 
+_RESERVED_WORLD_NAME = "world"
+_WORLD_NAME_RE = re.compile(r"""(<world\b[^>]*?\bname\s*=\s*)(["'])world\2""")
+
+
+def renamed_world(source_path: str, source: str) -> str | None:
+    """The new name for a world file whose ``<world name="world">`` gz-sim 8 rejects as reserved.
+
+    The name is the world file stem (``world_sim`` when the stem is ``world`` itself). Returns
+    ``None`` when the world has another name or the file is not a world.
+    """
+    if not _WORLD_NAME_RE.search(source):
+        return None
+    name = _safe_name(_stem(source_path), "world_sim")
+    return "world_sim" if name == _RESERVED_WORLD_NAME else name
+
+
 def _convert_world(source_path: str, source: str, provided: frozenset[str]) -> StructuredRuleResult:
     converter = _Converter(source_path, source, _stem(source_path))
     text = converter.text
+    new_world = renamed_world(source_path, source)
+    if new_world is not None:
+        text = _WORLD_NAME_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}{new_world}{match.group(2)}", text, count=1)
 
     def drop_or_flag(match: re.Match[str]) -> str:
         filename = _filename(match.group("attrs"))
@@ -651,5 +670,5 @@ class GazeboHarmonicRule:
 
 __all__ = [
     "BRIDGE_RULE_ID", "GAZEBO_RULE_ID", "GZ_TOPIC_PREFIX_ARG", "BridgePlan", "GazeboHarmonicRule", "bridge_entries", "bridge_plan",
-    "bridge_yaml_text", "convert_gazebo", "rewrite_model_uri", "vendored_world_models",
+    "bridge_yaml_text", "convert_gazebo", "renamed_world", "rewrite_model_uri", "vendored_world_models",
 ]

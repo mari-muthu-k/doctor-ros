@@ -163,6 +163,10 @@ class LaunchContext:
     # Some launch file of the package starts move_base inside a namespace, so its Nav2 reads
     # the relative tf topics and the other TF publishers of the package must write them.
     namespaced_nav2: bool = False
+    # Package name -> model folders (relative to the package share directory) that the package
+    # exports as ``gazebo_model_path``. ROS 1 put them on GAZEBO_MODEL_PATH; gz sim reads
+    # GZ_SIM_RESOURCE_PATH, so the Gazebo include of the launch file appends them.
+    model_paths: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 _TF_NODES = frozenset({
@@ -847,6 +851,16 @@ class _Converter:
         gz_args = " ".join(piece for piece in pieces if piece)
         if "use_sim_time" in args:
             produced.insert(0, ET.Element("set_parameter", {"name": "use_sim_time", "value": args["use_sim_time"]}))
+        # gz_sim reads its model:// folders from GZ_SIM_RESOURCE_PATH when it starts, so the
+        # variable is extended before the include.
+        model_paths = self.ctx.model_paths if self.ctx is not None else {}
+        for package in sorted(model_paths):
+            for folder in model_paths[package]:
+                suffix = f"/{folder}" if folder not in ("", ".") else ""
+                produced.append(ET.Element("append_env", {
+                    "name": "GZ_SIM_RESOURCE_PATH",
+                    "value": f"$(find-pkg-share {package}){suffix}",
+                }))
         include = ET.Element("include", {"file": "$(find-pkg-share ros_gz_sim)/launch/gz_sim.launch.py"})
         include.append(ET.Element("arg", {"name": "gz_args", "value": gz_args}))
         produced.append(include)

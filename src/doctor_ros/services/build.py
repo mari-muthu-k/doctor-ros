@@ -145,7 +145,7 @@ def _configured_timeout() -> float:
     return value if value > 0 and value != float("inf") else DEFAULT_BUILD_TIMEOUT
 
 
-VERIFICATION_CHECKS = ("py_compile", "banned_references", "launch_parse", "rosdep")
+VERIFICATION_CHECKS = ("py_compile", "banned_references", "launch_parse", "crlf_scripts", "rosdep")
 
 
 def parse_verify_report(stdout: str) -> dict[str, Any] | None:
@@ -165,10 +165,10 @@ def verification_failures(
     report: Mapping[str, Any] | None,
     unresolved_keys: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, list[dict[str, Any]]]:
-    """Failures per check: ``py_compile``, ``banned_references``, ``launch_parse``, ``rosdep``."""
+    """Failures per check: ``py_compile``, ``banned_references``, ``launch_parse``, ``crlf_scripts``, ``rosdep``."""
     report = report or {}
     result: dict[str, list[dict[str, Any]]] = {}
-    for check in VERIFICATION_CHECKS[:3]:
+    for check in VERIFICATION_CHECKS[:-1]:
         section = report.get(check)
         items = section.get("failures", []) if isinstance(section, Mapping) else []
         result[check] = [dict(item) for item in items if isinstance(item, Mapping)]
@@ -206,6 +206,15 @@ def verification_diagnostics(failures: Mapping[str, Sequence[Mapping[str, Any]]]
             f"the ROS 2 launch parser failed to load {item.get('path')}.",
             path=str(item.get("path")),
             cause=str(item.get("error")),
+        ))
+    for item in failures.get("crlf_scripts", ()):
+        result.append(BuildService._diagnostic(
+            "fleet_crlf_shebang",
+            f"{item.get('path')} is executable and its shebang line ends in CR, so it exits 127 in the Jazzy "
+            "container. Fix: add a .gitattributes with '* text=auto eol=lf', then renormalize "
+            "(git add --renormalize .) and check the files out again.",
+            path=str(item.get("path")),
+            cause=str(item.get("shebang") or item.get("error")),
         ))
     for item in failures.get("rosdep", ()):
         result.append(BuildService._diagnostic(

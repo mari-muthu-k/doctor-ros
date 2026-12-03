@@ -20,7 +20,7 @@ from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 from doctor_ros.ports.state_store import state_store_for
 from doctor_ros.rules.engine import MigrationRuleEngine, RuleResult
-from doctor_ros.rules.gazebo_rules import bridge_plan, vendored_world_models
+from doctor_ros.rules.gazebo_rules import bridge_plan, renamed_world, vendored_world_models
 from doctor_ros.rules.launch_rules import LaunchContext
 from .jazzy_dependencies import _dependency_names
 from .outcome import outcome as stage_outcome, scan_todo_markers
@@ -271,11 +271,38 @@ class MigrationService:
                 continue
         return LaunchContext(
             self.filesystem.read_text, roots, frozenset(launch_files), use_sim_time,
+            model_paths=self._model_paths(paths),
             provided_models=self._provided_models(paths),
             bridge_files=self._bridge_files(paths, roots, package_of),
             vendored_packages=frozenset(item.name for item in self._vendored_dependencies(paths)),
             namespaced_nav2=self._namespaced_nav2(launch_files),
         )
+
+    def _model_paths(self, paths: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+        """Package -> model folders its package.xml exports as ``gazebo_model_path``, plus the vendored ones."""
+        found: dict[str, list[str]] = {}
+        for path in paths:
+            posix = PurePosixPath(path)
+            if posix.name.lower() != "package.xml":
+                continue
+            try:
+                text = self.filesystem.read_text(path)
+                name = manifest_package_name(text, posix.parent.name)
+            except Exception:
+                continue
+            for entries in re.findall(r"""<gazebo_ros\b[^>]*?\bgazebo_model_path\s*=\s*["']([^"']*)["']""", text):
+                for entry in entries.split(":"):
+                    entry = entry.strip()
+                    if not entry.startswith("${prefix}"):
+                        continue  # an absolute path of the build machine does not exist in the Jazzy image
+                    folder = entry[len("${prefix}"):].strip("/") or "."
+                    if folder not in found.setdefault(name, []):
+                        found[name].append(folder)
+        for package in self._vendored_dependencies(paths):
+            for folder in package.model_dirs:
+                if folder not in found.setdefault(package.name, []):
+                    found[package.name].append(folder)
+        return {name: tuple(folders) for name, folders in found.items()}
 
     def _namespaced_nav2(self, launch_files: Iterable[str]) -> bool:
         """Whether a ROS 1 launch file starts move_base under a ``ns`` (group or node)."""
@@ -347,6 +374,34 @@ class MigrationService:
             if "\x00" in text:
                 continue
             updated = pattern.sub(lambda match: names[match.group(1)], text)
+            if updated != text:
+                self.filesystem.write_text_atomic(path, updated)
+                rewritten.append(path)
+        return rewritten
+
+    def _rewrite_world_references(self, new_name: str) -> list[str]:
+        """Point ``/world/world/...`` topics and services and ``-world world`` spawn arguments at the renamed world."""
+        pattern = re.compile(r"(?<![\w.\-])/world/world(?=/)|(?<![\w\-])(-world(?:\s+|=))world(?![\w\-])")
+
+        def replace(match: re.Match[str]) -> str:
+            return f"{match.group(1)}{new_name}" if match.group(1) else f"/world/{new_name}"
+
+        rewritten: list[str] = []
+        for item in self.filesystem.walk("."):
+            path = _normal_path(item)
+            parts = PurePosixPath(path).parts
+            if (
+                any(part in _REWRITE_SKIP_PARTS for part in parts)
+                or Path(path).suffix.lower() in _REWRITE_BINARY_SUFFIXES
+            ):
+                continue
+            try:
+                text = self.filesystem.read_text(path)
+            except Exception:
+                continue  # binary or unreadable
+            if "\x00" in text:
+                continue
+            updated = pattern.sub(replace, text)
             if updated != text:
                 self.filesystem.write_text_atomic(path, updated)
                 rewritten.append(path)
@@ -513,6 +568,7 @@ class MigrationService:
         if hasattr(self.rule_engine, "launch_context"):
             self.rule_engine.launch_context = self._launch_context(paths)
         renames: dict[str, str] = {}
+        world_renames: set[str] = set()
         unconverted_launch: set[str] = set()
         for relative in paths:
             if _is_converter_input(Path(relative)) and not self._engine_handles(relative):
@@ -562,6 +618,10 @@ class MigrationService:
                 outcome = "incomplete" if outcome == "success" else outcome
                 continue
 
+            if relative.lower().endswith((".world", ".sdf")) and result.changed:
+                new_world = renamed_world(relative, source)
+                if new_world:
+                    world_renames.add(new_world)
             target = getattr(result, "rename_to", None)
             if target and target != relative and self.filesystem.exists(target):
                 reason = f"{target} already exists, so {relative} was left unchanged"
@@ -610,6 +670,14 @@ class MigrationService:
                 source_paths.add(path)
                 changes.append(MigrationChange(
                     "launch.reference_rewrite", path, path, "changed", None, effective_robot_id,
+                ))
+
+        if len(world_renames) == 1:
+            # gz-sim 8 reserves the world name "world"; every /world/world/... reference follows the rename.
+            for path in self._rewrite_world_references(next(iter(world_renames))):
+                source_paths.add(path)
+                changes.append(MigrationChange(
+                    "gazebo.world_reference_rewrite", path, path, "changed", None, effective_robot_id,
                 ))
 
         vendored = self._vendored_dependencies(paths)

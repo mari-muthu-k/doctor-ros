@@ -14,6 +14,7 @@ of ``controller_server``, costmap nodes are ``<name>: <name>: ros__parameters``.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -28,6 +29,7 @@ class Nav2Params:
     # (move_base key path such as "DWAPlannerROS/holonomic_robot", source file)
     unmapped: list[tuple[str, str]] = field(default_factory=list)
     tree: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
 
 
 _COSTMAP_IDENTITY = frozenset({
@@ -35,6 +37,8 @@ _COSTMAP_IDENTITY = frozenset({
     "width", "height", "resolution", "origin_x", "origin_y", "transform_tolerance",
     "footprint_padding", "robot_radius", "track_unknown_space", "always_send_full_costmap",
 })
+# Nav2 declares these costmap parameters as integers; ROS 1 files write them as 4.0.
+_COSTMAP_INTEGERS = frozenset({"width", "height"})
 _PLUGIN_TYPES = {
     "costmap_2d::StaticLayer": "nav2_costmap_2d::StaticLayer",
     "costmap_2d::ObstacleLayer": "nav2_costmap_2d::ObstacleLayer",
@@ -115,6 +119,7 @@ class _Builder:
         self.config: dict[str, Any] = {}
         self.sources: dict[tuple[str, ...], str] = {}
         self.unmapped: list[tuple[str, str]] = []
+        self.notes: list[str] = []
         for path, value, source in entries:
             if not path:
                 continue
@@ -147,6 +152,16 @@ class _Builder:
             self.report(leaf)
 
     # --- costmaps -------------------------------------------------------
+    def _integer(self, costmap: str, key: str, value: float) -> int:
+        """Nav2 declares costmap ``width`` and ``height`` as integers; a double fails at start-up."""
+        if isinstance(value, int) or float(value).is_integer():
+            return int(value)
+        rounded = math.ceil(value)
+        note = f"{costmap} {key} {value} was rounded up to {rounded}: Nav2 declares costmap {key} as an integer"
+        if note not in self.notes:
+            self.notes.append(note)
+        return rounded
+
     def _footprint(self, value: Any) -> Any:
         if isinstance(value, (list, tuple)):
             return _flow(value)
@@ -224,6 +239,8 @@ class _Builder:
                 continue
             if key == "footprint":
                 params["footprint"] = self._footprint(value)
+            elif key in _COSTMAP_INTEGERS and isinstance(value, (int, float)) and not isinstance(value, bool):
+                params[key] = self._integer(cm, key, value)
             elif key in _COSTMAP_IDENTITY and not isinstance(value, dict):
                 params[key] = value
             elif isinstance(value, dict) and key in layers:
@@ -453,10 +470,11 @@ class _Builder:
 def build_nav2_params(entries: Iterable[ParamEntry], *, header: str = "") -> Nav2Params:
     builder = _Builder(entries)
     tree = builder.build()
-    lines = [f"# {line}" if line else "#" for line in header.splitlines()]
+    header_lines = header.splitlines() + [f"Note: {note}" for note in builder.notes]
+    lines = [f"# {line}" if line else "#" for line in header_lines]
     body = yaml.safe_dump(tree, sort_keys=False, default_flow_style=False, width=10**6) if tree else "{}\n"
     text = ("\n".join(lines) + "\n" if lines else "") + body
-    return Nav2Params(text, builder.unmapped, tree)
+    return Nav2Params(text, builder.unmapped, tree, builder.notes)
 
 
 __all__ = ["Nav2Params", "ParamEntry", "build_nav2_params", "flatten_yaml"]

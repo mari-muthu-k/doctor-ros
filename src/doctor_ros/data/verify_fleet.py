@@ -7,7 +7,8 @@ stdout and collects every failure before reporting:
 * ``py_compile`` of every Fleet Python file,
 * a scan for leftover ``rospy``, ``actionlib`` and ``tf`` references, and for
   ROS 1 commands (``roscore``, ``roslaunch``, ...) in Dockerfiles and compose files,
-* a load of every Fleet launch file with the ROS 2 launch parser.
+* a load of every Fleet launch file with the ROS 2 launch parser,
+* a check that no executable script has a shebang line ending in CR (CRLF checkout on Windows).
 
 Usage: ``verify_fleet.py --src /ws/src [--install /ws/install] [--exclude NAME]...``
 """
@@ -321,6 +322,39 @@ def collect_docker_files(src):
     return targets
 
 
+CRLF_FIX = (
+    "add a .gitattributes with '* text=auto eol=lf' and renormalize "
+    "(git add --renormalize .), then check the files out again"
+)
+
+
+def find_crlf_scripts(packages):
+    """Executable files of the Fleet packages whose shebang line ends in a carriage return.
+
+    The kernel reads ``#!/usr/bin/env python3\\r`` as the interpreter ``python3\\r``, which does not
+    exist, so the script exits 127. ``install(PROGRAMS)`` copies the file unchanged.
+    """
+    failures = []
+    for directory in packages.values():
+        for path in _walk_files(directory):
+            if not os.access(path, os.X_OK):
+                continue
+            try:
+                with open(path, "rb") as handle:
+                    first = handle.readline(1024)
+            except OSError:
+                continue
+            if first.startswith(b"#!") and first.rstrip(b"\n").endswith(b"\r"):
+                shebang = first.rstrip(b"\r\n").decode("utf-8", errors="replace")
+                failures.append({
+                    "path": path,
+                    "line": 1,
+                    "shebang": shebang,
+                    "error": "shebang line ends in CR (CRLF line endings); %s" % CRLF_FIX,
+                })
+    return failures
+
+
 def verify(src, install=None, exclude=()):
     packages = find_fleet_packages(src, set(exclude))
     files = collect_files(packages, install)
@@ -329,7 +363,8 @@ def verify(src, install=None, exclude=()):
     compile_failures = compile_files(compile_paths)
     scan_failures = _scan_files(files["scan"])
     launch_failures, launch_loaded = load_launch_files(files["launch"])
-    count = len(compile_failures) + len(scan_failures) + len(launch_failures)
+    crlf_failures = find_crlf_scripts(packages)
+    count = len(compile_failures) + len(scan_failures) + len(launch_failures) + len(crlf_failures)
     return {
         "schema_version": SCHEMA_VERSION,
         "fleet_packages": sorted(packages),
@@ -341,6 +376,7 @@ def verify(src, install=None, exclude=()):
             "failures": launch_failures,
             "loaded": launch_loaded,
         },
+        "crlf_scripts": {"failures": crlf_failures},
         "failure_count": count,
     }
 
