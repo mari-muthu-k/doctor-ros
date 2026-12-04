@@ -44,6 +44,7 @@ from doctor_ros.ports.git import GitRepository
 
 from .analysis import SafeYamlParser
 from .baseline import fleet_interface_from_dict
+from .rmf_runners import find_runners
 from .staging import StageCommitter
 
 STAGE = "fleet_config"
@@ -287,7 +288,9 @@ class FleetConfigService:
                 "fleet_validation_failed", "fleet validation failed; no Open-RMF files were generated.",
                 path=ASSUMPTIONS_PATH))
             return "failure"
-        run.generated = {f"{RMF_ROOT}/{name}": content for name, content in generate(filled, grids, images).items()}
+        runners = find_runners(self.filesystem, inventory, self.yaml_parser)
+        run.generated = {f"{RMF_ROOT}/{name}": content
+                         for name, content in generate(filled, grids, images, runners).items()}
         return "success"
 
     # -- writing and committing --------------------------------------------------------

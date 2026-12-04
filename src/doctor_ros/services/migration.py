@@ -28,6 +28,7 @@ from doctor_ros.rules.python_rules import latched_publisher_topics
 from .jazzy_dependencies import _dependency_names
 from .outcome import outcome as stage_outcome, scan_todo_markers
 from .repository import manifest_package_name
+from .rmf_runners import gate_runner_nodes, runner_nodes
 from .staging import StageCommitter, StageContextError, StageContextLoader
 
 
@@ -695,6 +696,46 @@ class MigrationService:
                 changes.append(MigrationChange(
                     "gazebo.world_reference_rewrite", path, path, "changed", None, effective_robot_id,
                 ))
+
+        # In Open-RMF mode the fleet's own mission/task runners must stay idle; fleet_config's compose
+        # override sets DOCTOR_ROS_RMF_MODE=1, and this condition is what makes the launch honor it.
+        for path in sorted((set(paths) - set(renames)) | source_paths):
+            if path in unconverted_launch or not self.filesystem.exists(path):
+                continue
+            if path.endswith(".launch.py"):
+                try:
+                    names = runner_nodes(path, self.filesystem.read_text(path))
+                except Exception:
+                    names = ()
+                if names:
+                    diagnostics.append(self._diagnostic(
+                        "rmf_runner_not_gated",
+                        "a runner node in a Python launch file still starts in Open-RMF mode; add "
+                        "condition=UnlessCondition(EnvironmentVariable('DOCTOR_ROS_RMF_MODE', default_value='0')).",
+                        path=path, configured_value=",".join(names)))
+                continue
+            if not path.endswith(".launch.xml"):
+                continue
+            try:
+                text = self.filesystem.read_text(path)
+                gated_text, gated, skipped = gate_runner_nodes(text)
+                if gated:
+                    self.filesystem.write_text_atomic(path, gated_text)
+                    source_paths.add(path)
+                    changes.append(MigrationChange(
+                        "rmf.runner_condition", path, path, "changed", None, effective_robot_id,
+                    ))
+            except Exception as exc:
+                diagnostics.append(self._diagnostic(
+                    "rmf_runner_gate_failed", "runner nodes could not be switched off for Open-RMF mode.",
+                    path=path, cause=str(exc)))
+                continue
+            if skipped:
+                diagnostics.append(self._diagnostic(
+                    "rmf_runner_not_gated",
+                    "a runner node has its own if/unless, so it still starts in Open-RMF mode; "
+                    "add DOCTOR_ROS_RMF_MODE to its condition by hand.",
+                    path=path, configured_value=",".join(skipped)))
 
         vendored = self._vendored_dependencies(paths)
         if vendored:

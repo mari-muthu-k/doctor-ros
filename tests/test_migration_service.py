@@ -210,3 +210,23 @@ def test_rerun_keeps_launch_renames_of_the_first_run(tmp_path):
     changes = json.loads((tmp_path / "migration" / "changes.json").read_text(encoding="utf-8"))["changes"]
     renames = {item["source_path"]: item["output_path"] for item in changes if item["source_path"] != item["output_path"]}
     assert renames == {"robot/launch/robot.launch": "robot/launch/robot.launch.xml"}
+
+
+def test_migrate_switches_runner_nodes_off_in_rmf_mode(tmp_path):
+    launch = tmp_path / "fleet" / "launch"
+    launch.mkdir(parents=True)
+    (launch / "robot.launch").write_text(
+        '<launch>\n  <node pkg="fleet" type="mission_runner.py" name="mission_runner"/>\n'
+        '  <node pkg="fleet" type="watcher.py" name="watcher"/>\n</launch>\n', encoding="utf-8")
+    context = StageContext(tmp_path, "main", "ros2-jazzy", "baseline")
+    service = MigrationService(RecordingGit(tmp_path), FileSystemAdapter(tmp_path))
+
+    service.migrate(MigrationRequest(context, robot_id="robot_1"))
+    text = (launch / "robot.launch.xml").read_text(encoding="utf-8")
+    runner = next(line for line in text.splitlines() if "mission_runner" in line)
+    watcher = next(line for line in text.splitlines() if "watcher" in line)
+    assert 'unless="$(env DOCTOR_ROS_RMF_MODE 0)"' in runner
+    assert "unless" not in watcher
+
+    service.migrate(MigrationRequest(context, robot_id="robot_1"))  # a rerun does not add it twice
+    assert (launch / "robot.launch.xml").read_text(encoding="utf-8").count("DOCTOR_ROS_RMF_MODE") == 1

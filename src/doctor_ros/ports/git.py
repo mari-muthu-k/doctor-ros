@@ -167,8 +167,10 @@ class GitRepositoryAdapter:
 
     def commit(self, message: str) -> str:
         arguments: tuple[str, ...] = ("commit", "--no-edit", "-m", message)
-        if self._prefix():
-            # Only the fleet folder is committed, even if the user staged other files.
+        if self._prefix() and self._staged_outside_fleet():
+            # Only the fleet folder is committed, even if the user staged other files. A pathspec
+            # commit re-reads the work tree, so with core.filemode=false it drops the +x bits set
+            # by stage(); that is why the plain index commit is used whenever it is safe.
             arguments = (*arguments, "--", ".")
         try:
             self._run(arguments)
@@ -178,6 +180,16 @@ class GitRepositoryAdapter:
             if "nothing to commit" not in output and "nothing added to commit" not in output:
                 raise
         return self.head_commit()
+
+    def _staged_outside_fleet(self) -> bool:
+        """Whether the index holds changes outside the fleet folder (or the check failed)."""
+        try:
+            # Paths are relative to the Git top level; ":/" covers the whole repository.
+            output = self._run(("diff", "--cached", "--name-only", "-z", "--", ":/")).stdout
+        except GitOperationError:
+            return True  # keep the pathspec commit, which never records outside files
+        marker = f"{self._prefix()}/"
+        return any(path and not path.replace("\\", "/").startswith(marker) for path in output.split("\0"))
 
     def unstage(self, paths: Sequence[str]) -> None:
         values = tuple(paths)

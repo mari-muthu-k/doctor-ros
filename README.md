@@ -191,6 +191,34 @@ With them, the harness starts `world_launch` instead of the bare world, does not
 
 Gazebo Harmonic renders headless with software rendering (Xvfb and Mesa llvmpipe in the jazzy-sim image). If the lidar topic does not appear within 60 s, the scenario is UNRESOLVED with a `gazebo` reason. Rebuild the `doctor-ros-noetic` and `doctor-ros-jazzy-sim` images after updating, since their Dockerfiles changed.
 
+## Open-RMF mode
+
+`fleet_config` also writes what Open-RMF needs to drive the fleet, into `migration/fleet/rmf/` next to `fleet_adapter.yaml`:
+
+- `fleet_manager.py`: the HTTP fleet manager that `rmf_demos_fleet_adapter` calls. It sends each robot's trip to that robot's Nav2 `navigate_to_pose` action, cancels it on stop, and reads the pose from `amcl_pose` (or from TF with `fleet_manager.pose_source: tf`). With no battery topic it reports `fleet_manager.default_battery` (100).
+- `dispatch.py`: sends go_to_place tasks.
+- `docker-compose.rmf.yml`: a compose override with the traffic schedule, the task dispatcher, the fleet manager and the `rmf_demos` fleet adapter.
+- a `fleet_manager` section in `fleet_adapter.yaml` that the manager and the adapter share.
+
+Start RMF mode by adding the override to the fleet's own compose project. Run it from the repository root, with your base compose file first:
+
+```
+docker compose -f docker-compose.yaml -f migration/fleet/rmf/docker-compose.rmf.yml up
+```
+
+The services use `doctor-ros-rmf-demo:latest` (set `DOCTOR_ROS_RMF_IMAGE` to use another image) and pass `RMW_IMPLEMENTATION` and the Zenoh variables through from your shell or `.env`, plus `migration/deploy/dds/fleet.env` when `deploy` has written it. Doctor ROS sets no RMW. Set `DOCTOR_ROS_MIGRATION_DIR` if `migration/` is not under the compose project directory. The `required: false` form of `env_file` needs Docker Compose 2.24 or newer.
+
+In RMF mode Open-RMF decides where the robots go, so the fleet's own mission and task runners must stay idle. `fleet_config` finds the compose services whose launch file starts a mission, task, trip, job, patrol or route runner node. The override sets `DOCTOR_ROS_RMF_MODE=1` and `DOCTOR_ROS_RMF_DISABLE_NODES=<node names>` on those services and removes nothing. `migrate` already adds `unless="$(env DOCTOR_ROS_RMF_MODE 0)"` to every runner `<node>` of the ROS 2 XML launch files, so without the variable the runners start as before and in RMF mode they stay off. A runner in a Python launch file, or one with its own `if`/`unless`, is reported as `rmf_runner_not_gated` and needs the condition by hand.
+
+Send a task with one `robot=waypoint` argument per trip. All trips are published together with the same start time, and the waypoint names are checked against the nav graph first:
+
+```
+docker compose -f docker-compose.yaml -f migration/fleet/rmf/docker-compose.rmf.yml exec rmf-fleet-manager \
+  python3 /rmf/dispatch.py <robot>=<waypoint> <robot>=<waypoint>
+```
+
+A bare `<waypoint>` lets Open-RMF choose the robot. `--dry-run` prints the task requests without sending them.
+
 ## Fleets in a subfolder
 
 A fleet can live in a subfolder of a larger Git repository, for example `example-fleets/hospital_fleets`. Doctor ROS then asks for confirmation before it changes anything:
