@@ -103,8 +103,8 @@ def skeleton(
         entry: dict[str, Any] = {"id": robot.robot_id}
         if robot.namespace:
             entry["namespace"] = inferred(robot.namespace, f"{anchor}/namespace")
-        # The Fleet Interface records the ROS 1 code, so every robot starts on move_base.
-        entry["navigation_stack"] = inferred("ros1_move_base", anchor)
+        # navigation_stack is left unset so the documented default (ros2_nav2) fills it in;
+        # the user can override it to ros1_move_base in the profile for a not-yet-migrated robot.
         robots.append(entry)
         topics = _state_topics(robot)
         if topics:

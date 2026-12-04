@@ -211,3 +211,74 @@ def test_fleet_of_one_uses_the_same_files_and_robot_entries(tmp_path):
     assert set(single) == set(fleet) and set(single["rmf_fleet"]) == set(fleet["rmf_fleet"])
     assert single["reference_coordinates"] == fleet["reference_coordinates"]
     assert (one / RMF / "lane_closures.yaml").read_bytes() == (two / RMF / "lane_closures.yaml").read_bytes()
+
+
+# -- item 5: finishing_request default -----------------------------------------
+
+def test_fleet_adapter_yaml_finishing_request_defaults_to_nothing(tmp_path):
+    root = write_fleet_repo(tmp_path / "repo")
+    result, _ = _run(root)
+    assert result.outcome == "success", result.diagnostics
+    adapter = yaml.safe_load((root / f"{RMF}/fleet_adapter.yaml").read_text(encoding="utf-8"))
+    assert adapter["rmf_fleet"]["finishing_request"] == "nothing"
+
+
+def test_fleet_adapter_yaml_finishing_request_respects_explicit_profile_value(tmp_path):
+    root = write_fleet_repo(tmp_path / "repo")
+    profile = yaml.safe_load((root / PROFILE).read_text(encoding="utf-8"))
+    from doctor_ros.domain.fleet_profile import provided
+    profile.setdefault("fleet", {})["finishing_request"] = provided("park", "docs/fleet.xlsx")
+    (root / PROFILE).write_text(yaml.safe_dump(profile), encoding="utf-8")
+    result, _ = _run(root)
+    assert result.outcome == "success", result.diagnostics
+    adapter = yaml.safe_load((root / f"{RMF}/fleet_adapter.yaml").read_text(encoding="utf-8"))
+    assert adapter["rmf_fleet"]["finishing_request"] == "park"
+
+
+# -- item 6: navigation_stack defaults to ros2_nav2 ---------------------------
+
+def test_skeleton_gives_robots_no_navigation_stack_so_default_fills_ros2_nav2(tmp_path):
+    root = write_fleet_repo(tmp_path / "repo", profile=None)
+    _run(root)  # write skeleton
+    skeleton = yaml.safe_load((root / PROFILE).read_text(encoding="utf-8"))
+    for robot in skeleton["robots"]:
+        assert robot.get("navigation_stack") is None, f"{robot['id']} should have no navigation_stack in skeleton"
+
+
+def test_defaults_fill_navigation_stack_as_ros2_nav2(tmp_path):
+    root = write_fleet_repo(tmp_path / "repo", profile=None)
+    _run(root)  # write skeleton
+    result, _ = _run(root)  # apply defaults and generate
+    assert result.outcome == "success", result.diagnostics
+    adapter = yaml.safe_load((root / f"{RMF}/fleet_adapter.yaml").read_text(encoding="utf-8"))
+    for robot_name, robot_data in adapter["rmf_fleet"]["robots"].items():
+        assert robot_data["doctor_ros"]["navigation_stack"] == "ros2_nav2", robot_name
+
+
+# -- item 7: fleet_config must never commit on the source branch ---------------
+
+def test_fleet_config_commits_only_on_the_migration_branch(tmp_path):
+    root = write_fleet_repo(tmp_path / "repo")
+    git = FakeGit(root, branch="main")  # start on the source branch
+    git.branches.add("ros2-jazzy")
+    result, _ = _run(root, git=git)
+    assert result.outcome == "success", result.diagnostics
+    assert git.branch == "ros2-jazzy"  # switched to migration branch
+    assert git.messages == ["fleet_config: success"]
+
+
+def test_fleet_config_never_switches_to_source_branch(tmp_path):
+    """Regression: fleet_config must only ever checkout migration_branch, never source_branch."""
+    root = write_fleet_repo(tmp_path / "repo")
+    checkouts: list[str] = []
+    git = FakeGit(root, branch="main")
+    git.branches.add("ros2-jazzy")
+    original_checkout = git.checkout
+
+    def recording_checkout(name: str) -> None:
+        checkouts.append(name)
+        return original_checkout(name)
+
+    git.checkout = recording_checkout
+    _run(root, git=git)
+    assert all(name == "ros2-jazzy" for name in checkouts), f"unexpected checkouts: {checkouts}"

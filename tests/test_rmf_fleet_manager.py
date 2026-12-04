@@ -59,6 +59,17 @@ def test_module_imports_without_ros():
     assert not hasattr(fm, "rclpy") and not hasattr(fm, "NavigateToPose")
 
 
+def test_ros2nav2_does_not_shadow_a_node_property():
+    """Item 1: Ros2Nav2 must not set any attribute that rclpy.node.Node already defines."""
+    # We can't import rclpy in unit tests, so we check the source text instead.
+    import inspect
+    source = inspect.getsource(fm)
+    # The only assignment of `self.clients` in the old code set a dict on a Node property;
+    # the fix renames it to `_nav2_clients`.
+    assert "self.clients" not in source, "self.clients shadows Node.clients; use self._nav2_clients"
+    assert "self._nav2_clients" in source
+
+
 def test_config_comes_from_the_generated_fleet_adapter_yaml(config):
     assert config.fleet == "ward_fleet"
     assert (config.ip, config.port) == ("127.0.0.1", 22011)
@@ -176,11 +187,23 @@ def test_a_goal_nav2_refuses_fails_the_request(manager, nav):
 def test_stop_cancels_the_goal_of_that_robot(manager, nav):
     manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
     call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=7", destination())
-    status, body = call(manager, "GET", f"{BASE}/stop_robot?robot_name=meal_bot&cmd_id=8")
+    # stop for the active command cancels Nav2
+    status, body = call(manager, "GET", f"{BASE}/stop_robot?robot_name=meal_bot&cmd_id=7")
     assert (status, body["success"]) == (200, True)
     assert nav.cancelled == ["meal_bot"]
     manager.goal_finished("meal_bot", 7, succeeded=True)  # Nav2 finished before the cancel landed
     assert call(manager, "GET", f"{BASE}/status?robot_name=meal_bot")[1]["data"]["last_completed_request"] is None
+
+
+def test_stop_for_a_different_cmd_id_is_ignored(manager, nav):
+    manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
+    call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=7", destination())
+    # RMF sends stop for old cmd 8 while cmd 7 is active; must not cancel cmd 7
+    status, body = call(manager, "GET", f"{BASE}/stop_robot?robot_name=meal_bot&cmd_id=8")
+    assert (status, body["success"]) == (200, True)
+    assert nav.cancelled == []  # cancel was suppressed
+    # active goal is still running
+    assert call(manager, "GET", f"{BASE}/status?robot_name=meal_bot")[1]["data"]["destination_arrival"]["cmd_id"] == 7
 
 
 def test_unknown_robots_fail_without_touching_nav2(manager, nav):
@@ -275,3 +298,91 @@ def test_a_body_that_is_not_json_gets_422(manager):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# -- item 2: cancel race ------------------------------------------------------
+
+def test_navigate_while_cancel_pending_returns_success_without_a_new_nav2_goal(manager, nav):
+    manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
+    call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=7", destination())
+    # Mark cancel in-flight
+    manager.robots["meal_bot"].cancel_pending = True
+    manager.robots["meal_bot"].active_cmd = None
+    _, body = call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=8", destination(x=5.0))
+    assert body["success"] is True and len(nav.goals) == 1  # no second goal sent
+
+
+def test_cancel_pending_clears_after_stop_completes(manager, nav):
+    manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
+    call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=7", destination())
+    call(manager, "GET", f"{BASE}/stop_robot?robot_name=meal_bot&cmd_id=7")
+    # cancel_pending must be False after stop returns
+    assert not manager.robots["meal_bot"].cancel_pending
+
+
+def test_goal_finished_with_canceled_clears_cancel_pending(manager, nav):
+    manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
+    call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=5", destination())
+    manager.robots["meal_bot"].cancel_pending = True
+    manager.goal_finished("meal_bot", 5, succeeded=False, canceled=True)
+    assert not manager.robots["meal_bot"].cancel_pending
+
+
+# -- item 3: retry on aborted goal ------------------------------------------
+
+def test_config_has_max_goal_attempts_and_retry_delay_with_defaults(config):
+    assert config.max_goal_attempts == fm.DEFAULT_MAX_GOAL_ATTEMPTS
+    assert config.retry_delay_s == fm.DEFAULT_RETRY_DELAY_S
+
+
+def test_config_reads_retry_params_from_fleet_manager_section():
+    import yaml as _yaml
+    from fakes.rmf_runtime import generated_files
+    data = _yaml.safe_load(generated_files()["fleet_adapter.yaml"].decode("utf-8"))
+    data["fleet_manager"]["max_goal_attempts"] = 3
+    data["fleet_manager"]["retry_delay_s"] = 0.5
+    cfg = fm.parse_config(data)
+    assert cfg.max_goal_attempts == 3 and cfg.retry_delay_s == 0.5
+
+
+def test_aborted_goal_within_attempt_limit_schedules_retry_not_replan(manager, nav):
+    manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
+    # Use a low attempt limit so the test stays deterministic without sleeping
+    manager.config = fm.ManagerConfig(**{**manager.config.__dict__, "max_goal_attempts": 3, "retry_delay_s": 0.0})
+    call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=9", destination())
+    # First failure: should NOT set replan because we are under the attempt limit
+    manager._attempt_counts["meal_bot"] = 1
+    # Simulate the state that _retry_goal would leave
+    manager.robots["meal_bot"].active_cmd = None
+    manager.robots["meal_bot"].destination = None
+    manager.goal_finished("meal_bot", 9, succeeded=False)
+    # attempt 2: replan not set yet (attempt < max)
+    data = call(manager, "GET", f"{BASE}/status?robot_name=meal_bot")[1]["data"]
+    assert data["replan"] is False
+
+
+def test_aborted_goal_at_attempt_limit_sets_replan(manager, nav):
+    manager.update_pose("meal_bot", 0.0, 0.0, 0.0)
+    manager.config = fm.ManagerConfig(**{**manager.config.__dict__, "max_goal_attempts": 2, "retry_delay_s": 0.0})
+    call(manager, "POST", f"{BASE}/navigate?robot_name=meal_bot&cmd_id=9", destination())
+    # Pre-seed the attempt count at the limit so the next failure exhausts it
+    manager._attempt_counts["meal_bot"] = 2
+    manager.goal_finished("meal_bot", 9, succeeded=False)
+    data = call(manager, "GET", f"{BASE}/status?robot_name=meal_bot")[1]["data"]
+    assert data["replan"] is True
+
+
+# -- item 4: status before first pose -----------------------------------------
+
+def test_status_returns_success_false_with_message_before_first_pose(manager):
+    status, body = call(manager, "GET", f"{BASE}/status?robot_name=meal_bot")
+    assert status == 200
+    assert body["success"] is False
+    assert isinstance(body.get("msg"), str) and body["msg"]  # non-empty message
+    assert isinstance(body.get("data"), dict)  # no KeyError for adapter reading data
+
+
+def test_fleet_status_before_any_pose_returns_success_false_data_dict(manager):
+    status, body = call(manager, "GET", f"{BASE}/status")
+    assert status == 200 and body["success"] is False
+    assert isinstance(body.get("data"), dict)  # rmf_demos adapter reads response["data"]

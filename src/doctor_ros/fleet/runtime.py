@@ -64,6 +64,8 @@ def fleet_manager_section(view: FleetProfile) -> dict[str, Any]:
         "pose_source": "amcl_pose",
         "goal_frame": "map",
         "base_frame": "base_link",
+        "max_goal_attempts": 10,
+        "retry_delay_s": 2.0,
     }
 
 

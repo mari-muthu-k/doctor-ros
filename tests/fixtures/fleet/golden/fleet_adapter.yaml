@@ -36,7 +36,7 @@ rmf_fleet:
     capacity: 24.0
     charging_current: 5.0
     voltage: 12.0
-  finishing_request: park
+  finishing_request: nothing
   limits:
     angular:
     - 0.6

@@ -26,7 +26,8 @@ BASES: dict[str, str] = {
     "fleet_name": "Fleet name `fleet` when no name is known.",
     "fleet_physics": "Limits, footprint, battery, mechanical and power values of a small indoor robot; "
                      "replace them with the robot's data sheet values.",
-    "fleet_settings": "Fleet behaviour: park when idle, account for battery drain, publish fleet state at 10 Hz.",
+    "fleet_settings": "Fleet behaviour: nothing when idle (parking sends robots back through shared lanes "
+                      "into other robots), account for battery drain, publish fleet state at 10 Hz.",
     "state_from_analyzed_topics": "Robot state topics are chosen by message type from the robot's analyzed "
                                   "endpoints; no endpoint matched, so the topic is unset.",
     "task_types": "Task types `patrol` and `go-to-place`.",
@@ -39,6 +40,7 @@ BASES: dict[str, str] = {
     "estop_pause": "Emergency stop pauses the robot.",
     "two_way_lanes": "Two-way lanes between consecutive waypoints of each source sequence (each mission file, "
                      "then the profile order), deduplicated.",
+    "migration_target": "Navigation stack is `ros2_nav2` because migrate targets Nav2.",
 }
 
 IDENTITY_TRANSFORM = {"tx": 0.0, "ty": 0.0, "yaw": 0.0, "scale": 1.0}
@@ -59,7 +61,7 @@ CONSTANTS: tuple[tuple[str, str, Any], ...] = (
     ("fleet.mechanical_system.friction_coefficient", "fleet_physics", 0.22),
     ("fleet.ambient_system.power", "fleet_physics", 20.0),
     ("fleet.tool_system.power", "fleet_physics", 0.0),
-    ("fleet.finishing_request", "fleet_settings", "park"),
+    ("fleet.finishing_request", "fleet_settings", "nothing"),
     ("fleet.account_for_battery_drain", "fleet_settings", True),
     ("fleet.publish_fleet_state", "fleet_settings", 10.0),
     ("tasks.task_types", "task_types", ["patrol", "go-to-place"]),
@@ -228,6 +230,9 @@ def apply_defaults(
         entry = _robot_entry(data, robot_id)
         if entry is not None and entry.get("start") is None and isinstance(charger, str):
             entry["start"] = default(charger, "start_at_charger")
+        # After migrate the target stack is Nav2; default to ros2_nav2 if the skeleton left ros1_move_base.
+        if entry is not None and entry.get("navigation_stack") is None:
+            entry["navigation_stack"] = default("ros2_nav2", "migration_target")
     return data, tuple(issues)
 
 

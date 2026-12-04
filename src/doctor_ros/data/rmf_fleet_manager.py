@@ -52,6 +52,8 @@ DEFAULT_BATTERY = 100.0
 DEFAULT_NOMINAL_SPEED = 0.5
 NAV2_ACTION = "navigate_to_pose"
 AMCL_TOPIC = "amcl_pose"
+DEFAULT_MAX_GOAL_ATTEMPTS = 10
+DEFAULT_RETRY_DELAY_S = 2.0
 
 
 # --------------------------------------------------------------------------- configuration
@@ -77,6 +79,8 @@ class ManagerConfig:
     base_frame: str
     nominal_speed: float
     robots: tuple[RobotSpec, ...]
+    max_goal_attempts: int = DEFAULT_MAX_GOAL_ATTEMPTS
+    retry_delay_s: float = DEFAULT_RETRY_DELAY_S
 
 
 def normalize_namespace(namespace: Optional[str]) -> str:
@@ -128,6 +132,8 @@ def parse_config(data: Mapping[str, Any]) -> ManagerConfig:
         base_frame=str(manager.get("base_frame") or "base_link"),
         nominal_speed=nominal if nominal > 0 else DEFAULT_NOMINAL_SPEED,
         robots=tuple(robots),
+        max_goal_attempts=max(int(manager.get("max_goal_attempts") or DEFAULT_MAX_GOAL_ATTEMPTS), 1),
+        retry_delay_s=max(_number(manager.get("retry_delay_s"), DEFAULT_RETRY_DELAY_S), 0.0),
     )
 
 
@@ -160,6 +166,7 @@ class RobotState:
     remaining_s: Optional[float] = None
     replan: bool = False
     teleop: bool = False
+    cancel_pending: bool = False  # a cancel is in-flight; hold new goals until it clears
 
 
 def _yaw_distance(a: float, b: float) -> float:
@@ -174,6 +181,7 @@ class FleetManager:
         self.nav2 = nav2
         self._lock = threading.RLock()
         self.robots = {spec.name: RobotState(spec) for spec in config.robots}
+        self._attempt_counts: dict[str, int] = {}   # robot -> attempts for the current cmd_id
 
     # -- inputs from the ROS 2 side
 
@@ -205,14 +213,60 @@ class FleetManager:
             state = self.robots.get(robot)
             if state is None or state.active_cmd != cmd_id:
                 return
+            # A cancel we issued has now landed; clear the flag.
+            if canceled:
+                state.cancel_pending = False
             state.active_cmd = None
             state.destination = None
             state.remaining_s = None
             if succeeded:
                 state.last_completed = cmd_id
                 state.replan = False
+                self._attempt_counts.pop(robot, None)
             elif not canceled:
-                state.replan = True  # Nav2 gave up: ask the adapter to plan again
+                # Nav2 aborted the goal. Retry if attempts remain; otherwise ask the adapter to replan.
+                attempts = self._attempt_counts.get(robot, 0) + 1
+                self._attempt_counts[robot] = attempts
+                if attempts < self.config.max_goal_attempts and state.destination is not None:
+                    # Schedule a retry; hold the destination so the retry knows where to go.
+                    dest = state.destination
+                    state.active_cmd = cmd_id  # re-arm so the retry can send
+                    delay = self.config.retry_delay_s
+
+                    def _retry() -> None:
+                        import time
+                        time.sleep(delay)
+                        with self._lock:
+                            s = self.robots.get(robot)
+                            if s is not None and s.active_cmd == cmd_id:
+                                s.active_cmd = None
+                                s.destination = None
+                        # Trigger navigate again from outside the lock via the HTTP path.
+                        self._retry_goal(robot, cmd_id, dest)
+
+                    threading.Thread(target=_retry, daemon=True).start()
+                else:
+                    self._attempt_counts.pop(robot, None)
+                    state.replan = True  # out of attempts: ask the adapter to plan again
+
+    def _retry_goal(self, robot: str, cmd_id: int, dest: tuple[float, float, float]) -> None:
+        """Re-send a failed Nav2 goal after the retry delay."""
+
+        with self._lock:
+            state = self.robots.get(robot)
+            if state is None or state.active_cmd is not None:
+                return  # replaced or stopped while we waited
+            state.active_cmd = cmd_id
+            state.destination = dest
+            state.remaining_s = None
+        if not self.nav2.send_goal(robot, cmd_id, *dest):
+            with self._lock:
+                s = self.robots.get(robot)
+                if s is not None and s.active_cmd == cmd_id:
+                    s.active_cmd = None
+                    s.destination = None
+                    self._attempt_counts.pop(robot, None)
+                    s.replan = True
 
     # -- endpoint logic; every method returns the JSON body
 
@@ -228,15 +282,21 @@ class FleetManager:
             state = self.robots.get(robot)
             if state is None:
                 return _failure(f"unknown robot {robot}")
+            if state.cancel_pending:
+                # A previous cancel is still in-flight; hold this new goal until it clears.
+                # Return success so the adapter keeps retrying; the pose loop will trigger a replan.
+                return {"success": True, "msg": "cancel in progress; goal will follow"}
             state.active_cmd = cmd_id
             state.destination = (x, y, yaw)
             state.remaining_s = None
             state.replan = False
+            self._attempt_counts[robot] = 1
         # The previous goal is replaced by Nav2; its late result is ignored by cmd_id.
         if not self.nav2.send_goal(robot, cmd_id, x, y, yaw):
             with self._lock:
                 if state.active_cmd == cmd_id:
                     state.active_cmd, state.destination = None, None
+                    self._attempt_counts.pop(robot, None)
             return _failure(f"Nav2 did not accept the goal for {robot}")
         return {"success": True, "msg": ""}
 
@@ -245,9 +305,23 @@ class FleetManager:
             state = self.robots.get(robot)
             if state is None:
                 return _failure(f"unknown robot {robot}")
+            # Ignore a stop for a command that is no longer active; cancelling would
+            # kill a goal the adapter already replaced with cmd_id.
+            if state.active_cmd is not None and state.active_cmd != cmd_id:
+                return {"success": True, "msg": "stop ignored: not the active command"}
             state.active_cmd, state.destination, state.remaining_s = None, None, None
+            state.cancel_pending = True
+            self._attempt_counts.pop(robot, None)
         if not self.nav2.cancel(robot):
+            with self._lock:
+                s = self.robots.get(robot)
+                if s is not None:
+                    s.cancel_pending = False
             return _failure(f"Nav2 could not cancel the goal for {robot}")
+        with self._lock:
+            s = self.robots.get(robot)
+            if s is not None:
+                s.cancel_pending = False
         return {"success": True, "msg": ""}
 
     def toggle_teleop(self, robot: str, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -434,14 +508,15 @@ def run_ros(manager: FleetManager, config: ManagerConfig) -> tuple[Any, Any]:
     class Ros2Nav2(Node):
         def __init__(self) -> None:
             super().__init__(f"{config.fleet or 'fleet'}_fleet_manager")
-            self.clients: dict[str, Any] = {}
+            # ``clients`` is a read-only property on rclpy.node.Node in Jazzy; use a private name.
+            self._nav2_clients: dict[str, Any] = {}
             self.handles: dict[str, Any] = {}
             # amcl_pose is latched: TRANSIENT_LOCAL with depth 1 gives the last pose to a late joiner.
             latched = QoSProfile(
                 history=QoSHistoryPolicy.KEEP_LAST, depth=1,
                 reliability=QoSReliabilityPolicy.RELIABLE, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
             for spec in config.robots:
-                self.clients[spec.name] = ActionClient(self, NavigateToPose, namespaced(spec.namespace, NAV2_ACTION))
+                self._nav2_clients[spec.name] = ActionClient(self, NavigateToPose, namespaced(spec.namespace, NAV2_ACTION))
                 if config.pose_source == "amcl_pose":
                     self.create_subscription(
                         PoseWithCovarianceStamped, namespaced(spec.namespace, AMCL_TOPIC),
@@ -486,7 +561,7 @@ def run_ros(manager: FleetManager, config: ManagerConfig) -> tuple[Any, Any]:
         # -- Nav2Client
 
         def send_goal(self, robot: str, cmd_id: int, x: float, y: float, yaw: float) -> bool:
-            client = self.clients.get(robot)
+            client = self._nav2_clients.get(robot)
             if client is None or not client.wait_for_server(timeout_sec=1.0):
                 return False
             goal = NavigateToPose.Goal()
