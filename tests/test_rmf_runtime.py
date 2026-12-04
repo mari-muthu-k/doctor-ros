@@ -13,7 +13,7 @@ from doctor_ros.fleet.runtime import PASS_THROUGH_ENV
 from doctor_ros.ports.git import GitRepositoryAdapter
 from doctor_ros.services.analysis import SafeYamlParser
 from doctor_ros.services.fleet_config import FleetConfigService
-from doctor_ros.services.rmf_runners import find_runners, runner_nodes
+from doctor_ros.services.rmf_runners import find_runners, gate_runner_nodes, runner_nodes
 from fakes.fleet import write_fleet_repo
 from fakes.rmf_runtime import DATA, generated_files, load_script
 from fakes.verify import FakeGit
@@ -203,3 +203,21 @@ def test_fleet_config_writes_the_runtime_files_and_the_switches_for_the_reposito
     assert override["robot-one"]["environment"] == {"DOCTOR_ROS_RMF_MODE": "1", "DOCTOR_ROS_RMF_DISABLE_NODES": "exec"}
     staged = set(git.staged[0])
     assert {f"migration/fleet/rmf/{name}" for name in ("fleet_manager.py", "dispatch.py", "docker-compose.rmf.yml")} <= staged
+
+
+def test_runner_nodes_get_the_rmf_mode_condition_and_nothing_else_changes():
+    text = ('<launch>\n  <node pkg="x" exec="task_executor" name="exec"/>\n  <node pkg="x" exec="nav"/>\n'
+            '  <node pkg="x" exec="mission_runner" if="$(var sim)"/>\n</launch>')
+    gated_text, gated, skipped = gate_runner_nodes(text)
+    assert gated == ("exec",) and skipped == ("mission_runner",)
+    assert '<node unless="$(env DOCTOR_ROS_RMF_MODE 0)" pkg="x" exec="task_executor" name="exec"/>' in gated_text
+    assert '<node pkg="x" exec="nav"/>' in gated_text
+    again, gated_again, skipped_again = gate_runner_nodes(gated_text)
+    assert again == gated_text and gated_again == () and skipped_again == ("mission_runner",)
+
+
+def test_a_compose_service_finds_its_launch_file_across_the_migrate_rename():
+    compose = {"services": {"cart-a": {"command": "ros2 launch fleet robot.launch.xml"}}}
+    files = _Files({"docker-compose.yaml": yaml.safe_dump(compose), "l/robot.launch": ROS1_LAUNCH})
+    inventory = [{"category": "compose", "path": "docker-compose.yaml"}, {"category": "launch", "path": "l/robot.launch"}]
+    assert find_runners(files, inventory, SafeYamlParser()) == {"cart-a": ("runner", "trip_scheduler")}
