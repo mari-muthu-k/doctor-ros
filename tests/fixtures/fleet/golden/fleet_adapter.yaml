@@ -1,3 +1,13 @@
+fleet_manager:
+  base_frame: base_link
+  default_battery: 100.0
+  goal_frame: map
+  ip: 127.0.0.1
+  password: doctor_ros
+  port: 22011
+  pose_source: amcl_pose
+  robot_state_update_frequency: 10.0
+  user: doctor_ros
 reference_coordinates:
   L1:
     rmf:

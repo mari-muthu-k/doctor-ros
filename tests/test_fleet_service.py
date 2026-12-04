@@ -19,7 +19,8 @@ from fakes.verify import FakeGit
 RMF = "migration/fleet/rmf"
 PROFILE = "migration/fleet/fleet-profile.yaml"
 GENERATED = {
-    f"{RMF}/fleet_adapter.yaml", f"{RMF}/lane_closures.yaml", f"{RMF}/maps/L1.pgm",
+    f"{RMF}/dispatch.py", f"{RMF}/docker-compose.rmf.yml", f"{RMF}/fleet_adapter.yaml",
+    f"{RMF}/fleet_manager.py", f"{RMF}/lane_closures.yaml", f"{RMF}/maps/L1.pgm",
     f"{RMF}/nav_graphs/ward_fleet.yaml", f"{RMF}/ward_fleet.building.yaml",
 }
 

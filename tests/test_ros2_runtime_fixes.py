@@ -178,6 +178,39 @@ def test_staged_scripts_are_recorded_executable_even_with_filemode_off(tmp_path)
     assert modes["scripts/helper.py"] == "100644"
 
 
+def test_subfolder_commit_keeps_the_executable_bit_and_leaves_outside_files_staged(tmp_path):
+    # A pathspec commit (git commit -- .) re-reads the work tree and drops +x with core.filemode=false.
+    import subprocess
+
+    from doctor_ros.ports.git import GitRepositoryAdapter
+
+    def git(*args):
+        return subprocess.run(("git", *args), cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    git("config", "core.filemode", "false")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "fleet").mkdir()
+    (tmp_path / "keep.txt").write_text("x\n")
+    git("add", "keep.txt")
+    git("commit", "-qm", "init")
+    (tmp_path / "fleet" / "run.py").write_text("#!/usr/bin/env python3\n")
+    repo = GitRepositoryAdapter(tmp_path / "fleet")
+    repo.stage(("run.py",))
+    repo.commit("fleet: script")
+    assert git("ls-tree", "HEAD", "fleet/run.py").split()[0] == "100755"
+    assert git("status", "--porcelain") == ""
+
+    (tmp_path / "outside.txt").write_text("user work\n")
+    git("add", "outside.txt")
+    (tmp_path / "fleet" / "two.py").write_text("#!/usr/bin/env python3\n")
+    repo.stage(("two.py",))
+    repo.commit("fleet: second")
+    assert "outside.txt" not in git("show", "--name-only", "--format=", "HEAD")
+    assert "A  outside.txt" in git("status", "--porcelain")
+
+
 def test_rewriting_a_file_keeps_its_mode(tmp_path):
     import os
     import stat

@@ -24,13 +24,14 @@ only on the profile and the map bytes; everything is sorted.
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from doctor_ros.domain.fleet_profile import FleetProfile
 
 from .emit import dump_yaml
 from .graph import NavGraph, build_graph
 from .maps import MapGrid, apply_transform
+from .runtime import fleet_manager_section, runtime_files
 
 _STRING, _INT, _DOUBLE, _BOOL = 1, 2, 3, 4
 _REFERENCE_POINTS = ((0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (10.0, 10.0))
@@ -130,6 +131,7 @@ def fleet_adapter(view: FleetProfile) -> dict[str, Any]:
             "robots": robots,
         },
         "reference_coordinates": reference,
+        "fleet_manager": fleet_manager_section(view),
     }
 
 
@@ -204,8 +206,13 @@ def generate(
     profile: Mapping[str, Any] | FleetProfile,
     grids: Mapping[str, MapGrid],
     map_bytes: Mapping[str, bytes],
+    runners: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, bytes]:
-    """Return every generated file, keyed by its path below ``migration/fleet/rmf/``."""
+    """Return every generated file, keyed by its path below ``migration/fleet/rmf/``.
+
+    ``runners`` maps base-compose services to the mission or task runner nodes that RMF mode
+    switches off (see :func:`doctor_ros.fleet.runtime.compose_override`).
+    """
 
     del grids  # geometry is validated before generation; coordinates are map-frame metres
     view = profile if isinstance(profile, FleetProfile) else FleetProfile(profile)
@@ -218,6 +225,7 @@ def generate(
         f"nav_graphs/{name}.yaml": dump_yaml(nav_graph(view, graphs, doors)).encode("utf-8"),
         "lane_closures.yaml": dump_yaml(lane_closures(view, graphs)).encode("utf-8"),
     }
+    files.update(runtime_files(view, runners))
     for level in sorted(graphs):
         files[f"maps/{level}.pgm"] = bytes(map_bytes[level])
     return dict(sorted(files.items()))

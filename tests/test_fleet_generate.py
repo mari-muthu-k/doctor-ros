@@ -19,8 +19,8 @@ from fakes.fleet import FIXTURE, fixture_map, fixture_profile
 
 GOLDEN = FIXTURE / "golden"
 EXPECTED_FILES = [
-    "fleet_adapter.yaml", "lane_closures.yaml", "maps/L1.pgm", "nav_graphs/ward_fleet.yaml",
-    "ward_fleet.building.yaml",
+    "dispatch.py", "docker-compose.rmf.yml", "fleet_adapter.yaml", "fleet_manager.py", "lane_closures.yaml",
+    "maps/L1.pgm", "nav_graphs/ward_fleet.yaml", "ward_fleet.building.yaml",
 ]
 
 
