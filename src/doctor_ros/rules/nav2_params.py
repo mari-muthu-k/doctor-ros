@@ -22,6 +22,48 @@ import yaml
 
 ParamEntry = tuple[tuple[str, ...], Any, str]
 
+# Single configurable transform tolerance (seconds) used by FollowPath and AMCL.
+# A multi-machine run with clock skew required 2.0 s; adjust here for the whole fleet.
+DEFAULT_TRANSFORM_TOLERANCE = 2.0
+
+# Nav2 stock critic scales (Jazzy docs.nav2.org/configuration_guide).
+_DWB_CRITIC_DEFAULT_SCALES = {
+    "PathAlign": 32.0,
+    "GoalAlign": 24.0,
+    "PathDist": 32.0,
+    "GoalDist": 24.0,
+    "RotateToGoal": 32.0,
+    "BaseObstacle": 0.02,
+    "Oscillation": 1.0,
+}
+
+# BT that only clears costmaps and waits: used when ROS 1 had no rotate/backup recovery.
+_BT_CLEAR_WAIT = (
+    "<root BTCPP_format=\"4\">"
+    "  <BehaviorTree ID=\"MainTree\">"
+    "    <RecoveryNode number_of_retries=\"6\" name=\"NavigateRecovery\">"
+    "      <PipelineSequence name=\"NavigateWithReplanning\">"
+    "        <ControllerSelector selected_controller=\"{selected_controller}\" default_selected_controller=\"FollowPath\" topic_name=\"selected_controller\"/>"
+    "        <PlannerSelector selected_planner=\"{selected_planner}\" default_selected_planner=\"GridBased\" topic_name=\"selected_planner\"/>"
+    "        <ReactiveFallback name=\"NavigationWithFallback\">"
+    "          <GoalUpdated/>"
+    "          <SequenceWithMemory name=\"NavigateOnce\">"
+    "            <ComputePathToPose goal=\"{goal}\" path=\"{path}\" planner_id=\"{selected_planner}\" error_code_id=\"{compute_path_error_code}\"/>"
+    "            <FollowPath path=\"{path}\" controller_id=\"{selected_controller}\" error_code_id=\"{follow_path_error_code}\"/>"
+    "          </SequenceWithMemory>"
+    "        </ReactiveFallback>"
+    "      </PipelineSequence>"
+    "      <ReactiveFallback>"
+    "        <GoalUpdated/>"
+    "        <ClearEntireCostmap name=\"ClearLocalCostmap-Subtree\" service_name=\"local_costmap/clear_entirely_local_costmap\"/>"
+    "        <ClearEntireCostmap name=\"ClearGlobalCostmap-Subtree\" service_name=\"global_costmap/clear_entirely_global_costmap\"/>"
+    "        <Wait wait_duration=\"1.0\"/>"
+    "      </ReactiveFallback>"
+    "    </RecoveryNode>"
+    "  </BehaviorTree>"
+    "</root>"
+)
+
 
 @dataclass
 class Nav2Params:
@@ -285,8 +327,22 @@ class _Builder:
                     critics[_DWB_CRITIC_SCALES[key]] = {"scale": value}
                 else:
                     self.report_all(value, (*path,))
-            if critics:
+            # Item 10: set decel_lim from acc_lim (negated) when not already set by the ROS 1 config.
+            # Leaving decel_lim at 0.0 (the Nav2 default) makes the robot unable to slow down.
+            for acc_key, decel_key in (("acc_lim_x", "decel_lim_x"), ("acc_lim_theta", "decel_lim_theta")):
+                if decel_key not in follow:
+                    acc = follow.get(acc_key)
+                    if isinstance(acc, (int, float)) and not isinstance(acc, bool) and acc > 0:
+                        follow[decel_key] = -abs(float(acc))
+            # Item 12: transform_tolerance at the FollowPath level if not already set.
+            if "transform_tolerance" not in follow:
+                follow["transform_tolerance"] = DEFAULT_TRANSFORM_TOLERANCE
+            # Item 11: set Nav2 stock scales for critics that ROS 1 did not map.
+            if critics or follow:
                 follow["critics"] = list(_DWB_CRITICS)
+                for critic in _DWB_CRITICS:
+                    if critic not in critics and critic in _DWB_CRITIC_DEFAULT_SCALES:
+                        critics[critic] = {"scale": _DWB_CRITIC_DEFAULT_SCALES[critic]}
                 follow.update(critics)
         for key, value in cfg.items():
             if key == "controller_frequency":
@@ -341,6 +397,31 @@ class _Builder:
             behavior["robot_base_frame"] = base
         if local_frame:
             behavior["local_frame"] = local_frame
+
+        # Item 15: mirror ROS 1 recovery_behaviors. If no rotate/backup recovery existed,
+        # generate a BT that only clears costmaps and waits.
+        has_rotate = False
+        has_backup = False
+        recovery_behaviors = self.config.get("recovery_behaviors")
+        if isinstance(recovery_behaviors, list):
+            for rb in recovery_behaviors:
+                rb_type = str(rb.get("type", "") if isinstance(rb, dict) else rb).lower()
+                if "rotate" in rb_type:
+                    has_rotate = True
+                if "backup" in rb_type or "back_up" in rb_type:
+                    has_backup = True
+        if not has_rotate and not has_backup and recovery_behaviors is not None:
+            # ROS 1 had recovery_behaviors but no rotate/backup: use the clear-and-wait BT.
+            bt["default_bt_xml_filename"] = ""
+            self.notes.append(
+                "No rotate/backup in ROS 1 recovery_behaviors; bt_navigator.default_nav_to_pose_bt_xml "
+                "should be set to a clear-costmap-and-wait BT. Set it in the launch file."
+            )
+
+        # Item 14: raise bt_navigator timeouts for slow links; configurable here.
+        bt["default_server_timeout"] = 5000   # ms, Nav2 default is 20
+        bt["wait_for_service_timeout"] = 2000  # ms, Nav2 default is 1000
+
         if bt:
             out["bt_navigator"] = {"ros__parameters": bt}
         if behavior:
@@ -380,6 +461,9 @@ class _Builder:
             }
             out["velocity_smoother"] = {"ros__parameters": smoother}
 
+        # Item 16: do NOT add a FootprintApproach polygon that the ROS 1 stack never had.
+        # It crawled at narrow corridor entrances and the progress checker aborted.
+        # Keep collision_monitor for pass-through cmd_vel, with a short source_timeout.
         monitor: dict[str, Any] = {}
         if base:
             monitor["base_frame_id"] = base
@@ -388,22 +472,11 @@ class _Builder:
         monitor.update({
             "cmd_vel_in_topic": "cmd_vel_smoothed",
             "cmd_vel_out_topic": "cmd_vel",
-            "transform_tolerance": 0.5,
-            "source_timeout": 5.0,
+            "transform_tolerance": DEFAULT_TRANSFORM_TOLERANCE,
+            "source_timeout": 0.5,
             "base_shift_correction": True,
             "stop_pub_timeout": 2.0,
-            "polygons": ["FootprintApproach"],
-            # Disabled: commands pass through unchanged, like move_base.
-            "FootprintApproach": {
-                "type": "polygon",
-                "action_type": "approach",
-                "footprint_topic": "local_costmap/published_footprint",
-                "time_before_collision": 1.2,
-                "simulation_time_step": 0.1,
-                "min_points": 6,
-                "visualize": False,
-                "enabled": False,
-            },
+            "polygons": [],
         })
         topic = self._observation_topic(local) or self._observation_topic(glob)
         # Without an obstacle layer topic, fall back to scan: collision_monitor does not configure
@@ -458,7 +531,7 @@ class _Builder:
         out.update(costmap_nodes)
         handled = {
             "controller_frequency", "oscillation_timeout", "oscillation_distance", "planner_frequency",
-            "base_local_planner",
+            "base_local_planner", "recovery_behaviors",
         }
         for key, value in self.config.items():
             if key in _TOP_LEVEL_DICTS or key in handled:

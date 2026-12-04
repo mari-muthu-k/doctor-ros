@@ -636,6 +636,10 @@ class _Converter:
         manager = ET.Element("node", attributes)
         manager.append(ET.Element("param", {"name": "autostart", "value": "true"}))
         manager.append(ET.Element("param", {"name": "node_names", "value": f"[{node_name}]"}))
+        # Item 14: bond_timeout 0.0 turns off the lifecycle bond on all managers, including AMCL.
+        # Nav2's lifecycle manager aborts the whole bringup when a node's bond is slower than 4 s
+        # (a busy or emulated host), so we disable it uniformly.
+        manager.append(ET.Element("param", {"name": "bond_timeout", "value": "0.0"}))
         return manager
 
     def convert_map_server(self, element: ET.Element) -> list[ET.Element]:
@@ -695,6 +699,12 @@ class _Converter:
             node.append(ET.Element("param", {"name": "scan_topic", "value": "scan"}))
         if any(name.startswith("initial_pose.") for name in names):
             node.append(ET.Element("param", {"name": "set_initial_pose", "value": "true"}))
+        # Item 13: first_map_only true prevents AMCL reinitialising on a re-delivered latched map.
+        if "first_map_only" not in names:
+            node.append(ET.Element("param", {"name": "first_map_only", "value": "true"}))
+        # Item 12: transform_tolerance safe for a multi-machine run, if not carried from ROS 1.
+        if "transform_tolerance" not in names:
+            node.append(ET.Element("param", {"name": "transform_tolerance", "value": "2.0"}))
         return [node, self.lifecycle_manager(element, attributes.get("name", "amcl")), *notes]
 
     def params_file_reference(self, destination: str) -> str:

@@ -38,7 +38,7 @@ from doctor_ros.fleet.provenance import check_provenance
 from doctor_ros.fleet.render import counts, render_assumptions, render_status
 from doctor_ros.fleet.schema import validate_schema
 from doctor_ros.fleet.skeleton import mission_yaml_files, skeleton
-from doctor_ros.fleet.validate import validate
+from doctor_ros.fleet.validate import validate, validate_warnings
 from doctor_ros.ports.filesystem import FileSystem, FileSystemAdapter
 from doctor_ros.ports.git import GitRepository
 
@@ -288,6 +288,11 @@ class FleetConfigService:
                 "fleet_validation_failed", "fleet validation failed; no Open-RMF files were generated.",
                 path=ASSUMPTIONS_PATH))
             return "failure"
+        # Non-blocking advisories (narrow passages, etc.) — reported as warnings.
+        passage_warnings = validate_warnings(filled, build_graph(filled), grids)
+        for pw in passage_warnings:
+            run.warnings.append(_diagnostic(
+                pw.check, pw.detail, path=ASSUMPTIONS_PATH, configured_value=pw.element))
         runners = find_runners(self.filesystem, inventory, self.yaml_parser)
         run.generated = {f"{RMF_ROOT}/{name}": content
                          for name, content in generate(filled, grids, images, runners).items()}

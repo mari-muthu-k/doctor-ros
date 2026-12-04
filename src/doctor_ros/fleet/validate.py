@@ -18,6 +18,8 @@ from .maps import MapGrid, supercover
 
 # The task types the generator maps to Open-RMF task capabilities.
 SUPPORTED_TASK_TYPES = ("delivery", "go-to-place", "patrol")
+# When a free corridor is this ratio narrower than the footprint, warn about planning risk.
+NARROW_PASSAGE_RATIO = 1.5
 
 
 def _components(graph: NavGraph) -> list[tuple[str, ...]]:
@@ -129,7 +131,77 @@ def _task_types(view: FleetProfile) -> list[ValidationFailure]:
     ]
 
 
-def _linear_deadlock(view: FleetProfile | Mapping[str, Any], graphs: Mapping[str, NavGraph]) -> list[ValidationFailure]:
+def _narrow_passages(
+    view: FleetProfile | Mapping[str, Any],
+    graphs: Mapping[str, NavGraph],
+    grids: Mapping[str, MapGrid],
+) -> list[ValidationFailure]:
+    """Warn when a lane's map corridor is narrow relative to the robot footprint.
+
+    When the free corridor along a lane is less than ``NARROW_PASSAGE_RATIO`` times the
+    footprint radius, the global planner has only a small band and may fail or produce
+    poor paths.  Reported as ``narrow_passage`` (non-blocking: use it as a diagnostic
+    warning, not a generation blocker).
+    """
+    if not isinstance(view, FleetProfile):
+        view = FleetProfile(view)
+    footprint = view.value("fleet.footprint")
+    if not isinstance(footprint, (int, float)):
+        return []
+    radius = float(footprint)
+    warnings: list[ValidationFailure] = []
+    for level, graph in graphs.items():
+        grid = grids.get(level)
+        if grid is None:
+            continue
+        for lane in graph.lanes:
+            cells = lane_cells(grid, graph, lane)
+            if not cells:
+                continue
+            # Count free cells perpendicular to the lane; use a rough corridor width estimate.
+            # The supercover gives all cells the lane crosses. We estimate the width at the
+            # midpoint by looking at adjacent free cells in the perpendicular direction.
+            if not cells:
+                continue
+            mid_cell = cells[len(cells) // 2]
+            row, col = mid_cell
+            # Estimate corridor width in metres by counting free cells in the 8-connected
+            # neighbourhood perpendicular to the lane direction.
+            lane_vec = (
+                graph.positions[lane["to"]][0] - graph.positions[lane["from"]][0],
+                graph.positions[lane["to"]][1] - graph.positions[lane["from"]][1],
+            )
+            length = math.hypot(*lane_vec) or 1.0
+            # Perpendicular unit vector in image row/col space (approximate)
+            perp_col = lane_vec[1] / length
+            perp_row = -lane_vec[0] / length
+            # Scan along perpendicular to find free cells
+            free_half = 0
+            for step in range(1, 20):
+                r = int(round(row + step * perp_row))
+                c = int(round(col + step * perp_col))
+                if not grid.contains(r, c) or grid.is_occupied(r, c):
+                    break
+                free_half += 1
+            # Both sides
+            free_half_b = 0
+            for step in range(1, 20):
+                r = int(round(row - step * perp_row))
+                c = int(round(col - step * perp_col))
+                if not grid.contains(r, c) or grid.is_occupied(r, c):
+                    break
+                free_half_b += 1
+            corridor_cells = 1 + free_half + free_half_b
+            corridor_m = corridor_cells * grid.resolution
+            if corridor_m < radius * NARROW_PASSAGE_RATIO:
+                warnings.append(ValidationFailure(
+                    "narrow_passage",
+                    f"lane {lane['from']}->{lane['to']}",
+                    f"map corridor {corridor_m:.2f} m at {mid_cell} is narrow relative to "
+                    f"footprint radius {radius:.2f} m (level {level}); "
+                    "consider a planner_only_robot_radius override in the fleet profile.",
+                ))
+    return warnings
     """Detect a single-line graph where two robots could face each other with no holding bay.
 
     A graph is 'linear' when every vertex has degree ≤ 2 and there are exactly two endpoints
@@ -261,4 +333,16 @@ def validate(
     return tuple(sorted(failures, key=lambda failure: (failure.check, failure.element, failure.detail)))
 
 
-__all__ = ["SUPPORTED_TASK_TYPES", "lane_cells", "validate"]
+def validate_warnings(
+    profile: Mapping[str, Any] | FleetProfile,
+    graphs: Mapping[str, NavGraph],
+    grids: Mapping[str, MapGrid],
+) -> tuple[ValidationFailure, ...]:
+    """Non-blocking map geometry advisories (narrow passages). These do not block generation."""
+
+    view = profile if isinstance(profile, FleetProfile) else FleetProfile(profile)
+    warnings = _narrow_passages(view, graphs, grids)
+    return tuple(sorted(warnings, key=lambda w: (w.check, w.element, w.detail)))
+
+
+__all__ = ["SUPPORTED_TASK_TYPES", "lane_cells", "validate", "validate_warnings"]
