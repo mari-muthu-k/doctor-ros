@@ -2,26 +2,87 @@
   <img src="https://raw.githubusercontent.com/mari-muthu-k/doctor-ros/757f913b2aad34b8cdd1e54e95cc0de870915642/assets/doctor-ros-mark.svg" alt="Doctor ROS logo" width="96" height="96">
 </p>
 
+
 # Doctor ROS
 
-   A Kiro Power that moves ROS 1 robot fleets to ROS 2 Jazzy and Open-RMF,
-   one robot at a time, while the rest of the fleet keeps working.
+A Kiro Power that moves ROS 1 robot fleets to ROS 2 Jazzy and Open-RMF, one robot at a time, while the rest of the fleet keeps working.
 
-   **Status:** pre-alpha, under active development for the Kiroween 2026 hackathon.
-   The local MCP server and the `doctor-ros` CLI expose `analyze`, `migrate`, `build`,
-   `verify`, `fleet-config` and `deploy`. Migration converts what it can deterministically
-   and reports every remaining change as a TODO. `deploy` writes on-site rollout files
-   (bridges, DDS and QoS settings, a one-robot-at-a-time rollout plan and a simulated fleet
-   demo); `deploy --target aws` is not supported yet. Every stage regenerates
-   `migration/report.html`. Each stage also regenerates the patient chart,
-   `migration/patient-chart.html`; `migration/report.html` is unchanged.
-   `doctor-ros start` opens a local dashboard with the fleets, live status, report,
-   patient chart and Kiro credits.
+[Demo video](https://www.youtube.com/watch?v=IxATtixeNKM) · [doctor-ros-mcp on PyPI](https://pypi.org/project/doctor-ros-mcp/) · [Example fleets](https://github.com/mari-muthu-k/example-fleets) · Apache-2.0 · Built for Kiroween 2026
 
-   The CLI runs the mechanical steps and checks anywhere. The full migration needs Kiro.
+| Before: ROS 1 | After: ROS 2 with Open-RMF |
+|:---:|:---:|
+| <img src="assets/ros1-collision.gif" alt="Two ROS 1 carts deadlock in a narrow hospital corridor in Gazebo" width="400"> | <img src="assets/ros2-after-compressed.gif" alt="Two carts on ROS 2 with Open-RMF take turns through the hospital corridor in Gazebo" width="400"> |
+| Two ROS 1 carts meet head-on in a one-lane corridor and deadlock. | Open-RMF's traffic schedule sends one cart through while the other waits. |
 
-   Repository: https://github.com/mari-muthu-k/doctor-ros
-   License: Apache-2.0
+## Why
+
+ROS 1's last release, Noetic, reached end of life in May 2025, yet warehouses, hospitals and factories still run robot fleets on it, with no security fixes, no new drivers and no path to modern tooling. Moving to ROS 2 is slow, specialist work, and a live fleet can't go offline while you do it. ROS 1 also has no fleet layer: each robot plans alone, so robots sharing a corridor can deadlock. Open-RMF's traffic schedule solves that, and it runs on ROS 2.
+
+## What it does
+
+Install the Power in Kiro, open a ROS 1 workspace and ask Kiro to migrate the fleet. Six stages run through the Power's MCP server. Rules do the mechanical conversion, and Kiro handles the judgment calls.
+
+1. **Analyze**: scans packages, launch files and compose robots, and checks dependencies against ROS 2 Jazzy.
+2. **Migrate**: converts rospy, launch files, Gazebo, catkin and Docker. Unsafe spots become TODOs for Kiro.
+3. **Build**: compiles in a Jazzy container and fails if any ROS 1 is left.
+4. **Verify**: runs each robot on ROS 1 and ROS 2 in Gazebo and compares the node graph and goals. A hook lets Kiro repair failures, up to 3 attempts.
+5. **Fleet config**: turns the fleet's rules, including corridor traffic rules, into Open-RMF config and a nav graph.
+6. **Deploy**: writes bridge and DDS/QoS settings and a one-robot-at-a-time rollout plan.
+
+Each stage writes a **patient chart** (`migration/patient-chart.html`): diagnosis per package, open TODOs, build result and a verdict per robot. Say "open the doctor ros dashboard" and Kiro starts a local dashboard with every fleet, its ROS status, live robots, the chart and Kiro credits spent.
+
+Everything lands on a migration branch, so your ROS 1 code stays untouched. Deterministic code does the conversion, and Kiro never writes Open-RMF files by hand: it fills in a fleet profile and a generator produces the config.
+
+<img src="assets/doctor-ros-architecture.png" alt="Doctor ROS architecture diagram" width="640">
+
+## Quick start
+
+The fastest test is `warehouse_fleet`: two small ROS 1 robots sharing one doorway. It runs headless with no GPU and no display. You need Kiro, git, Docker with Compose v2 and [uv](https://docs.astral.sh/uv/) (the Power starts its MCP server with `uvx`).
+
+**1. Get the fleet and run the ROS 1 baseline** (read the logs from a second terminal).
+
+```bash
+# install uv, then restart Kiro (Windows: powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex")
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+git clone https://github.com/mari-muthu-k/example-fleets.git
+cd example-fleets/warehouse_fleet
+GUI=false docker compose up --build         # PowerShell: $env:GUI="false"; docker compose up --build
+docker logs -f warehouse_fleet_picker_bot   # "goal reached" or "goal FAILED" per leg
+docker compose down
+```
+
+**2. Install the Power.** Open the `example-fleets` folder in Kiro, then Powers, Add Custom Power, Import power from GitHub, paste `https://github.com/mari-muthu-k/doctor-ros` and press Try power.
+
+**3. Ask Kiro**, one at a time:
+
+- "Migrate warehouse_fleet to ROS 2"
+- "Fill the fleet profile and generate the Open-RMF config"
+- "Verify and roll out the fleet"
+- "Open the doctor ros dashboard"
+
+Results land on the `ros2-jazzy` branch: the patient chart in `migration/patient-chart.html` and the Open-RMF files in `migration/fleet/rmf/`.
+
+**No Kiro?** The mechanical steps run from the terminal:
+
+```bash
+cd warehouse_fleet
+for s in analyze migrate build; do uvx --from doctor-ros-mcp==2.0.0 doctor-ros $s --yes; done
+```
+
+`hospital_fleets`, the fleet in the demo video, is the complex one: a big world, an NVIDIA GPU for Gazebo in Docker, and slow simulation. See [Example fleets](#example-fleets).
+
+## How Kiro is used
+
+Doctor ROS was built with Kiro and is used through Kiro.
+
+- **Specs**: 13 specs in `.kiro/specs`, 8 feature and 5 bugfix. The bugfix specs came from Kiro's PR reviews, with regression tests written first.
+- **Steering**: `requirement-spec-preparation.md` (manual, with stop points so Kiro waits for review after requirements, design and tasks), `release.md` (manual, ships a version on `#release release X`) and `dev.kiro/steering/doctor-ros-rules.md` (ships with the Power).
+- **Power**: 4 skills (`migrate-fleet`, `fill-fleet-profile`, `roll-out-fleet`, `open-dashboard`), steering, a hook and an `mcp.json` pinned to the PyPI release.
+- **Hook**: `verify-self-repair` runs after each `verify` call and sends Kiro back to repair failing robots, up to 3 attempts each.
+- **MCP**: `doctor-ros-mcp` (6 offline tools, on PyPI) does the conversion. Context7 gives Kiro current ROS 2, Nav2 and Gazebo docs.
+- **Property-based testing**: 80 Hypothesis properties inside a suite of over 1,500 tests.
+- **Sub-agents and background jobs** ran spec tasks, servers and tests.
 
 ## Install as a Kiro Power
 
@@ -53,7 +114,10 @@ Then click **Retry** on the server in the MCP servers panel.
 
 ## Example fleets
 
-Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). It is included here as a git submodule at `examples/`. The first fleet is `hospital_fleets`: three carts in the AWS RoboMaker hospital world that share one narrow corridor, where only one robot fits at a time. It runs on plain ROS 1 with no traffic control, so the carts deadlock. A `corridor_watch` node logs deadlocks, collisions and aborted goals. It is the "before" for the Open-RMF traffic demo.
+Example ROS 1 fleets for trying the Power live in a separate repository, [mari-muthu-k/example-fleets](https://github.com/mari-muthu-k/example-fleets). They are separate on purpose: if they sat inside this repository, Kiro would be migrating the Power's own code while using it. This repository includes the fleets as a git submodule at `examples/` for development only.
+
+- **`warehouse_fleet`** (start here): `picker_bot` and `packer_bot` share one 0.8 m doorway in a 10 x 6 m room. Each plans on its own with `move_base`. It runs headless with no GPU and takes a few minutes to try.
+- **`hospital_fleets`** (the demo video): `linen_bot` and `meal_bot` share one narrow corridor in the AWS RoboMaker hospital world, where only one robot fits at a time. On plain ROS 1 with no traffic control they deadlock, and a `corridor_watch` node logs deadlocks, collisions and aborted goals. It is the "before" for the Open-RMF traffic demo. It needs an NVIDIA GPU with the NVIDIA container toolkit for Gazebo in Docker, and its simulation is slow.
 
 The dashboard tests read fleets from `examples/` or from the folder in `DOCTOR_ROS_EXAMPLE_FLEETS`, and skip when neither is there.
 
@@ -64,7 +128,11 @@ git clone --recurse-submodules https://github.com/mari-muthu-k/doctor-ros.git
 git submodule update --init examples
 ```
 
-To test the Power, open the example-fleets repository as its own workspace in Kiro and install the Power there. `examples/` is for development only and is not shipped: the wheel and source archive contain only `src/doctor_ros` (plus tests and metadata in the source archive), `.kiroignore` excludes it from the Power, and the release workflow checks out without submodules.
+To test the Power, open the example-fleets repository as its own workspace in Kiro and install the Power there. `examples/` is not shipped: the wheel and source archive contain only `src/doctor_ros` (plus tests and metadata in the source archive), `.kiroignore` excludes it from the Power, and the release workflow checks out without submodules.
+
+## Reference
+
+The sections below document the Power in detail.
 
 ## Test the Power against a local checkout
 
