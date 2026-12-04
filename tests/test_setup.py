@@ -156,7 +156,7 @@ def test_property_2_dirty_setup_is_non_mutating_and_reports_every_path(tmp_path,
         (("main",), "ros2-jazzy", "ros2-jazzy", True),
         (("main", "ros2-jazzy"), "ros2-jazzy", None, False),
         (("main", "ros2-jazzy"), "migration-alt", "migration-alt", True),
-        (("main",), "ros2-jazzy-1.2.7", "ros2-jazzy-1.2.7", True),
+        (("main",), "ros2-jazzy-2.0.0", "ros2-jazzy-2.0.0", True),
         (("main", "ros2-jazzy", "migration-alt"), "migration-alt", None, False),
     ],
 )
