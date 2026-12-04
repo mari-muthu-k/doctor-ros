@@ -173,8 +173,15 @@ def building_map(view: FleetProfile, graphs: Mapping[str, NavGraph], doors: Mapp
 def nav_graph(view: FleetProfile, graphs: Mapping[str, NavGraph], doors: Mapping[str, list]) -> dict[str, Any]:
     chargers = _chargers(view)
     speeds = {(lane["from"], lane["to"]): lane.get("speed_limit") for graph in graphs.values() for lane in graph.lanes}
+    # Capacity-1 lanes map to Open-RMF mutex groups: only one robot may traverse the lane at a time.
+    capacity_1_lanes: set[frozenset[str]] = set()
+    for graph in graphs.values():
+        for lane in graph.lanes:
+            if lane.get("capacity") == 1:
+                capacity_1_lanes.add(frozenset((lane["from"], lane["to"])))
     levels = {}
     door_map = {}
+    mutex_names: dict[frozenset[str], str] = {}
     for level, graph in sorted(graphs.items()):
         lanes = []
         for a, b, _ in graph.edges:
@@ -182,6 +189,11 @@ def nav_graph(view: FleetProfile, graphs: Mapping[str, NavGraph], doors: Mapping
             door = _door_on(doors.get(level, []), a, b)
             if door is not None:
                 params["door_name"] = door
+            pair = frozenset((a, b))
+            if pair in capacity_1_lanes:
+                if pair not in mutex_names:
+                    mutex_names[pair] = "mutex_" + "_".join(sorted(pair))
+                params["mutex"] = mutex_names[pair]
             lanes.append([graph.index(a), graph.index(b), params])
         levels[level] = {
             "vertices": [[*graph.positions[name], {"name": name, "is_charger": name in chargers}]

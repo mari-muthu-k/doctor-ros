@@ -223,6 +223,7 @@ def validate_schema(profile: Mapping[str, Any]) -> tuple[ProfileIssue, ...]:
         if not c.item_fields(value, path, {
             "from": (_text, True), "to": (_text, True), "bidirectional": (_boolean, True),
             "speed_limit": (_positive, False), "closed": (_boolean, False),
+            "capacity": (lambda v: None if isinstance(v, int) and v >= 1 else "must be a positive integer", False),
         }):
             continue
         ends = (value["from"], value["to"])

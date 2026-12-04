@@ -129,6 +129,97 @@ def _task_types(view: FleetProfile) -> list[ValidationFailure]:
     ]
 
 
+def _linear_deadlock(view: FleetProfile | Mapping[str, Any], graphs: Mapping[str, NavGraph]) -> list[ValidationFailure]:
+    """Detect a single-line graph where two robots could face each other with no holding bay.
+
+    A graph is 'linear' when every vertex has degree ≤ 2 and there are exactly two endpoints
+    (degree-1 vertices).  Any robot whose home and charger both sit on the same side of the
+    midpoint as another robot's home/charger from the opposite side can produce an RMF
+    negotiation failure.  The check only fires when the fleet has two or more robots on that
+    level, and there is at least one robot whose landmarks (start, charger) can only be reached
+    from one end before passing through the other robot's landmarks.
+    """
+    failures: list[ValidationFailure] = []
+    if not isinstance(view, FleetProfile):
+        view = FleetProfile(view)
+    robot_ids = view.robot_ids()
+    if len(robot_ids) < 2:
+        return failures
+
+    for level, graph in graphs.items():
+        if len(graph.vertices) < 2:
+            continue
+        # Build an undirected degree count (graph.edges has both directions for bidirectional lanes).
+        degree: dict[str, int] = {v: 0 for v in graph.vertices}
+        seen_undirected: set[frozenset[str]] = set()
+        for a, b, _ in graph.edges:
+            pair = frozenset((a, b))
+            if pair not in seen_undirected:
+                seen_undirected.add(pair)
+                degree[a] += 1
+                degree[b] += 1
+        # A linear graph (simple path) has exactly two endpoints with degree 1.
+        endpoints = [v for v, d in degree.items() if d <= 1]
+        if len(endpoints) != 2:
+            continue
+        # Confirm it's a path: no vertex with degree > 2.
+        if any(d > 2 for d in degree.values()):
+            continue
+        end_a, end_b = endpoints[0], endpoints[1]
+
+        # Build the ordered path from end_a to end_b.
+        adjacency: dict[str, list[str]] = {}
+        for a, b, _ in graph.edges:
+            if b not in adjacency.get(a, []):
+                adjacency.setdefault(a, []).append(b)
+            if a not in adjacency.get(b, []):
+                adjacency.setdefault(b, []).append(a)
+        path: list[str] = [end_a]
+        while path[-1] != end_b:
+            nexts = [v for v in adjacency.get(path[-1], []) if v not in path]
+            if not nexts:
+                break
+            path.append(nexts[0])
+
+        if len(path) < 2:
+            continue
+
+        # Assign each robot to the end it is closer to (by position in the path).
+        half = len(path) // 2
+        near_a: list[str] = []
+        near_b: list[str] = []
+        for robot_id in robot_ids:
+            level_r = view.section_robot_value("maps", robot_id, "level")
+            if level_r != level:
+                continue
+            start = view.robot_value(robot_id, "start")
+            charger = view.section_robot_value("charging", robot_id, "charger")
+            landmarks = {v for v in (start, charger) if v in graph.vertices}
+            if not landmarks:
+                continue
+            # Use the minimum index of any landmark in the path as the robot's side.
+            indices = [path.index(v) for v in landmarks if v in path]
+            if not indices:
+                continue
+            min_idx = min(indices)
+            if min_idx < half:
+                near_a.append(robot_id)
+            else:
+                near_b.append(robot_id)
+
+        if near_a and near_b:
+            involved = sorted(set(near_a) | set(near_b))
+            failures.append(ValidationFailure(
+                "linear_deadlock",
+                f"level {level}: {end_a} <-> {end_b}",
+                "single-line graph with no holding bay; robots "
+                + ", ".join(involved)
+                + " can face each other and block. "
+                "Declare a holding_bay waypoint in the fleet profile or add a branch.",
+            ))
+    return failures
+
+
 def _transforms(view: FleetProfile) -> list[ValidationFailure]:
     by_level: dict[str, dict[str, list[str]]] = {}
     for robot_id in view.robot_ids():
@@ -166,6 +257,7 @@ def validate(
     failures += _lanes_in_map(graphs, grids)
     failures += _task_types(view)
     failures += _transforms(view)
+    failures += _linear_deadlock(view, graphs)
     return tuple(sorted(failures, key=lambda failure: (failure.check, failure.element, failure.detail)))
 
 
